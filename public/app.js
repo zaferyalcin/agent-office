@@ -174,19 +174,70 @@
     }
     setHTML($('rooms'), html);
   }
-  // ---------------------------------------------------------------- topology: one band per workspace, people as faces
+  // ---------------------------------------------------------------- topology: one band per workspace, nodes with tool avatars
   const NW = 184, NH = 60, HG = 16, VG = 44, PAD = 14, HEAD = 30;
-  function face(s, x, y) {
-    // a small low-poly head: hexagon in the vendor colour, eyes tell the state
-    const cx = x + 22, cy = y + NH / 2, r = 15;
-    const hex = [0, 1, 2, 3, 4, 5].map((k) => { const a = Math.PI / 3 * k + Math.PI / 6; return (cx + r * Math.cos(a)).toFixed(1) + ',' + (cy + r * Math.sin(a)).toFixed(1); }).join(' ');
-    let eyes;
-    if (s.state === 'working') eyes = '<g class="blink"><circle cx="' + (cx - 5) + '" cy="' + (cy - 2) + '" r="2"/><circle cx="' + (cx + 5) + '" cy="' + (cy - 2) + '" r="2"/></g><path d="M' + (cx - 4) + ' ' + (cy + 5) + ' q4 3 8 0" class="mouth"/>';
-    else if (s.state === 'idle') eyes = '<path d="M' + (cx - 7) + ' ' + (cy - 2) + 'h4M' + (cx + 3) + ' ' + (cy - 2) + 'h4" class="mouth"/><path d="M' + (cx - 3) + ' ' + (cy + 5) + 'h6" class="mouth"/>';
-    else if (s.state === 'stalled') eyes = '<circle cx="' + (cx - 5) + '" cy="' + (cy - 2) + '" r="3" class="hollow"/><circle cx="' + (cx + 5) + '" cy="' + (cy - 2) + '" r="3" class="hollow"/><path d="M' + (cx - 4) + ' ' + (cy + 7) + ' q4 -3 8 0" class="mouth"/>';
-    else if (s.state === 'failed') eyes = '<path d="M' + (cx - 7) + ' ' + (cy - 4) + 'l4 4m0 -4l-4 4M' + (cx + 3) + ' ' + (cy - 4) + 'l4 4m0 -4l-4 4" class="mouth"/><path d="M' + (cx - 4) + ' ' + (cy + 7) + ' q4 -3 8 0" class="mouth"/>';
-    else eyes = '<path d="M' + (cx - 7) + ' ' + (cy - 1) + ' q2 -2 4 0M' + (cx + 3) + ' ' + (cy - 1) + ' q2 -2 4 0" class="mouth"/>';
-    return '<polygon points="' + hex + '" class="head ' + vClass(s.vendor) + '"/>' + eyes;
+  function toolGlyph(s, cx, cy) {
+    const tool = String(s.tool || '').toLowerCase();
+    const kind = tool.includes('claude') ? 'claude'
+      : tool.includes('codex') ? 'codex'
+      : (tool.includes('antigravity') || tool.includes('agy')) ? 'antigravity'
+      : tool.includes('gemini') ? 'gemini'
+      : s.vendor === 'anthropic' ? 'claude'
+      : s.vendor === 'openai' ? 'codex'
+      : s.vendor === 'google' ? 'gemini'
+      : 'other';
+    if (kind === 'claude') {
+      // terminal prompt chevron + cursor
+      return '<path d="M' + (cx - 5.5) + ' ' + (cy - 3.5) + 'L' + (cx - 1.5) + ' ' + cy + 'L' + (cx - 5.5) + ' ' + (cy + 3.5) +
+        'M' + (cx + 0.5) + ' ' + (cy + 3.5) + 'H' + (cx + 5.5) + '" class="glyph"/>';
+    }
+    if (kind === 'codex') {
+      // geometric code brackets with slash
+      return '<path d="M' + (cx - 3) + ' ' + (cy - 4) + 'L' + (cx - 6.5) + ' ' + cy + 'L' + (cx - 3) + ' ' + (cy + 4) +
+        'M' + (cx + 3) + ' ' + (cy - 4) + 'L' + (cx + 6.5) + ' ' + cy + 'L' + (cx + 3) + ' ' + (cy + 4) +
+        'M' + (cx + 1.2) + ' ' + (cy - 4.5) + 'L' + (cx - 1.2) + ' ' + (cy + 4.5) + '" class="glyph"/>';
+    }
+    if (kind === 'gemini') {
+      // architectural twin pillars
+      return '<path d="M' + (cx - 5) + ' ' + (cy - 4.5) + 'H' + (cx + 5) +
+        'M' + (cx - 5) + ' ' + (cy + 4.5) + 'H' + (cx + 5) +
+        'M' + (cx - 2.2) + ' ' + (cy - 4.5) + 'V' + (cy + 4.5) +
+        'M' + (cx + 2.2) + ' ' + (cy - 4.5) + 'V' + (cy + 4.5) + '" class="glyph"/>';
+    }
+    if (kind === 'antigravity') {
+      // upward lift chevron + floating orb above a horizon line
+      return '<path d="M' + (cx - 4.5) + ' ' + (cy - 0.5) + 'L' + cx + ' ' + (cy - 5) + 'L' + (cx + 4.5) + ' ' + (cy - 0.5) +
+        'M' + (cx - 5) + ' ' + (cy + 5) + 'H' + (cx + 5) + '" class="glyph"/>' +
+        '<circle cx="' + cx + '" cy="' + (cy + 1) + '" r="1.4" class="glyph-dot"/>';
+    }
+    // generic geometric agent node
+    return '<path d="M' + cx + ' ' + (cy - 5.5) + 'L' + (cx + 5.5) + ' ' + cy + 'L' + cx + ' ' + (cy + 5.5) + 'L' + (cx - 5.5) + ' ' + cy + 'Z" class="glyph"/>' +
+      '<circle cx="' + cx + '" cy="' + cy + '" r="1.4" class="glyph-dot"/>';
+  }
+  function avatar(s, x, y) {
+    // rounded-square vendor tile with geometric tool glyph and corner state badge
+    const cx = x + 22, cy = y + NH / 2, bx = cx + 13, by = cy + 13;
+    let badge;
+    if (s.state === 'working') {
+      badge = '<circle cx="' + bx + '" cy="' + by + '" r="5" class="badge-cut"/>' +
+        '<circle cx="' + bx + '" cy="' + by + '" r="5.4" class="badge-ring"/>' +
+        '<circle cx="' + bx + '" cy="' + by + '" r="3.3" class="badge-dot"/>';
+    } else if (s.state === 'stalled') {
+      badge = '<circle cx="' + bx + '" cy="' + by + '" r="6.3" class="badge-cut"/>' +
+        '<circle cx="' + bx + '" cy="' + by + '" r="5" class="badge-dot"/>' +
+        '<path d="M' + bx + ' ' + (by - 2.6) + 'v2.9" class="badge-mark"/>' +
+        '<circle cx="' + bx + '" cy="' + (by + 2.3) + '" r="0.85" class="badge-mark-dot"/>';
+    } else if (s.state === 'failed') {
+      badge = '<circle cx="' + bx + '" cy="' + by + '" r="6.3" class="badge-cut"/>' +
+        '<circle cx="' + bx + '" cy="' + by + '" r="5" class="badge-dot"/>' +
+        '<path d="M' + (bx - 2) + ' ' + (by - 2) + 'l4 4m0-4l-4 4" class="badge-mark"/>';
+    } else {
+      badge = '<circle cx="' + bx + '" cy="' + by + '" r="4.8" class="badge-cut"/>' +
+        '<circle cx="' + bx + '" cy="' + by + '" r="3.3" class="badge-dot"/>';
+    }
+    return '<g class="avatar ' + vClass(s.vendor) + '">' +
+      '<rect x="' + (cx - 15) + '" y="' + (cy - 15) + '" width="30" height="30" rx="8" class="avatar-tile"/>' +
+      toolGlyph(s, cx, cy) + '</g>' + badge;
   }
   function renderTopo() {
     const wrap = $('topoWrap');
@@ -239,7 +290,7 @@
         const clip = (x, n) => (x.length > n ? x.slice(0, n - 1) + '…' : x);
         const name = clip(s.label || s.name || '', 19), sub = clip(s.role || modelName(s.model) || s.tool, 24);
         nodes += '<g class="node ' + esc(s.state) + (S.sel === id ? ' sel' : '') + '" data-id="' + esc(id) + '" tabindex="0" role="button" aria-label="' + esc((s.label || s.name) + ', ' + t('state.' + s.state)) + '">' +
-          '<rect x="' + p.x + '" y="' + p.y + '" width="' + NW + '" height="' + NH + '" rx="12" class="card"/>' + face(s, p.x, p.y) +
+          '<rect x="' + p.x + '" y="' + p.y + '" width="' + NW + '" height="' + NH + '" rx="12" class="card"/>' + avatar(s, p.x, p.y) +
           '<text x="' + (p.x + 46) + '" y="' + (p.y + 24) + '" class="nname">' + esc(name) + '</text>' +
           '<text x="' + (p.x + 46) + '" y="' + (p.y + 41) + '" class="nsub ' + vClass(s.vendor) + '">' + esc(sub) + '</text>' +
           (s.state === 'stalled' || s.state === 'failed' ? '<g class="alert"><circle cx="' + (p.x + NW - 6) + '" cy="' + (p.y + 6) + '" r="9"/><text x="' + (p.x + NW - 6) + '" y="' + (p.y + 10.5) + '" text-anchor="middle">!</text></g>' : '') +

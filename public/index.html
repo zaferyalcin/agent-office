@@ -10,8 +10,17 @@
 <body>
 <header class="top">
   <div class="brand">
-    <h1>Agent Office</h1>
-    <div class="live" id="live"><i></i><span id="liveText">Connecting</span></div>
+    <svg class="brand-mark" viewBox="0 0 32 32" width="26" height="26" aria-hidden="true">
+      <rect x="0.5" y="0.5" width="31" height="31" rx="7.5" fill="#1d2127" stroke="#2e343c"/>
+      <path d="M9 27 H5 V5 H27 V27 H17 M17 5 V20 M17 15 H21" fill="none" stroke="#b9c6d2" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="11" cy="15" r="2.8" fill="#dba46c"/>
+      <circle cx="22" cy="10" r="2.3" fill="#6fa2f6"/>
+      <circle cx="22" cy="21" r="2.3" fill="#b9c6d2"/>
+    </svg>
+    <div class="brand-text">
+      <h1>Agent Office</h1>
+      <div class="live" id="live"><i></i><span id="liveText">Connecting</span></div>
+    </div>
   </div>
   <div class="kpis" id="kpis" aria-live="polite"></div>
   <div class="actions">
@@ -42,7 +51,7 @@
     </div>
     <div id="notice" class="notice" hidden></div>
     <section class="topo-wrap" id="topoWrap" aria-labelledby="topoTitle">
-      <div class="topo-head"><h2 id="topoTitle" data-i18n="topo.title">Who works with whom</h2><span class="topo-sub" data-i18n="topo.sub"></span><button class="btn small" id="topoBtn"></button></div>
+      <div class="topo-head"><h2 id="topoTitle" data-i18n="topo.title">Topology</h2><span class="topo-sub" data-i18n="topo.sub"></span><button class="btn small" id="topoBtn"></button></div>
       <div id="topo"></div>
     </section>
     <div id="rooms"></div>
