@@ -11,8 +11,10 @@
   const S = {
     data: null, lastOk: 0, error: false, paused: false, view: 'office',
     hours: +(localStorage.getItem('ao.hours') || 24), showDone: localStorage.getItem('ao.done') === '1',
-    q: '', tool: 'all', openRooms: new Set(), sel: null, trace: null, traceFor: null, tab: 'activity',
-    lang: localStorage.getItem('ao.lang') || ((navigator.language || '').startsWith('tr') ? 'tr' : 'en'),
+    q: '', tool: 'all', openRooms: new Set(), openRows: new Set(), openKids: new Set(),
+    closedRooms: new Set(JSON.parse(localStorage.getItem('ao.closed') || '[]')), sel: null, trace: null, traceFor: null, tab: 'activity',
+    lang: (window.LANGS.some((l) => l.id === localStorage.getItem('ao.lang')) && localStorage.getItem('ao.lang')) || 'en',
+    topo: localStorage.getItem('ao.topo') !== '0',
   };
   let studio = null, studioLoading = false, pollTimer = null, traceTimer = null;
 
@@ -23,7 +25,7 @@
     if (vars) for (const k in vars) s = s.split('{' + k + '}').join(vars[k]);
     return s;
   }
-  const locale = () => (S.lang === 'tr' ? 'tr-TR' : 'en-GB');
+  const locale = () => (window.LANGS.find((l) => l.id === S.lang) || window.LANGS[0]).locale;
   function num(n) {
     n = n || 0;
     if (n >= 1e9) return (n / 1e9).toFixed(2) + ' B';
@@ -35,10 +37,11 @@
   function dur(ms) {
     ms = Math.max(0, ms || 0);
     const s = Math.floor(ms / 1000), m = Math.floor(s / 60), h = Math.floor(m / 60), d = Math.floor(h / 24);
-    if (d) return d + (S.lang === 'tr' ? 'g ' : 'd ') + (h % 24) + (S.lang === 'tr' ? 'sa' : 'h');
-    if (h) return h + (S.lang === 'tr' ? 'sa ' : 'h ') + (m % 60) + (S.lang === 'tr' ? 'dk' : 'm');
-    if (m) return m + (S.lang === 'tr' ? 'dk' : 'm');
-    return s + (S.lang === 'tr' ? 'sn' : 's');
+    const u = (k) => t('unit.' + k);
+    if (d) return d + u('d') + ' ' + (h % 24) + u('h');
+    if (h) return h + u('h') + ' ' + (m % 60) + u('m');
+    if (m) return m + u('m');
+    return s + u('s');
   }
   const now = () => (S.data ? S.data.now + (Date.now() - S.lastOk) : Date.now());
   const ago = (ts) => (ts ? t('insp.ago', { d: dur(now() - ts) }) : '');
@@ -104,7 +107,7 @@
 
   // ---------------------------------------------------------------- render
   function render() {
-    renderLive(); renderKpis(); renderChips(); renderRooms(); renderSide();
+    renderLive(); renderKpis(); renderChips(); renderTopo(); renderRooms(); renderSide();
     if (studio) studio.update(S.data);
   }
   function renderLive() {
@@ -148,29 +151,119 @@
       .sort((a, b) => (b.active.length ? 1 : 0) - (a.active.length ? 1 : 0) || (b.w.last - a.w.last));
     for (const r of rooms) {
       const open = S.showDone || S.openRooms.has(r.w.id) || !!S.q;
+      const closed = S.closedRooms.has(r.w.id) && !S.q;
       const work = r.own.filter((s) => s.state === 'working').length, stall = r.own.filter((s) => s.state === 'stalled').length;
       const branches = [...new Set(r.own.map((s) => s.branch).filter((b) => b && b !== 'HEAD'))];
       let rows = '';
       const add = (s, depth) => {
-        rows += row(s, depth);
         const list = (kids.get(s.id) || []).sort(sortFn);
-        for (const k of list) add(k, depth + 1);
+        const kOpen = S.openKids.has(s.id) || !!S.q;
+        rows += row(s, depth, list, kOpen);
+        if (kOpen) for (const k of list) add(k, depth + 1);
       };
-      for (const s of r.active) add(s, 0);
-      if (open) for (const s of r.done) add(s, 0);
+      if (!closed) { for (const s of r.active) add(s, 0); if (open) for (const s of r.done) add(s, 0); }
       const counts = [work ? '<span class="w">' + esc(t('room.working', { n: work })) + '</span>' : '', stall ? '<span class="s">' + esc(t('room.stalled', { n: stall })) + '</span>' : '',
         r.own.length === 1 ? t('room.agent') : t('room.agents', { n: r.own.length })].filter(Boolean).join('&ensp;');
-      html += '<section class="room" data-room="' + esc(r.w.id) + '"><header class="room-head"><h3>' + esc(r.w.id === '~' ? t('room.unknown') : r.w.name) + '</h3>' +
+      html += '<section class="room' + (closed ? ' closed' : '') + (stall ? ' alarm' : '') + '" data-room="' + esc(r.w.id) + '"><header class="room-head" role="button" tabindex="0" data-toggle-room="' + esc(r.w.id) + '" aria-expanded="' + !closed + '" title="' + esc(t(closed ? 'room.expand' : 'room.collapse')) + '"><h3>' + CHEV + esc(r.w.id === '~' ? t('room.unknown') : r.w.name) + '</h3>' +
         '<div class="room-count">' + counts + '</div>' +
         (r.w.path ? '<div class="room-path" title="' + esc(r.w.path) + '">' + esc(r.w.path) + '</div><div></div>' : '') +
         (branches.length ? '<div class="branches">' + branches.slice(0, 8).map((b) => '<span class="branch">' + esc(b) + '</span>').join('') + '</div>' : '') +
         '</header>' + (rows ? '<div class="rows" role="list">' + rows + '</div>' : '') +
-        (r.done.length && !S.showDone && !S.q ? '<button class="room-more" data-more="' + esc(r.w.id) + '">' + esc(open ? t('room.less') : t('room.more', { n: r.done.length })) + '</button>' : '') +
+        (!closed && r.done.length && !S.showDone && !S.q ? '<button class="room-more" data-more="' + esc(r.w.id) + '">' + esc(open ? t('room.less') : t('room.more', { n: r.done.length })) + '</button>' : '') +
         '</section>';
     }
     setHTML($('rooms'), html);
   }
-  function row(s, depth) {
+  // ---------------------------------------------------------------- topology: one band per workspace, people as faces
+  const NW = 184, NH = 60, HG = 16, VG = 44, PAD = 14, HEAD = 30;
+  function face(s, x, y) {
+    // a small low-poly head: hexagon in the vendor colour, eyes tell the state
+    const cx = x + 22, cy = y + NH / 2, r = 15;
+    const hex = [0, 1, 2, 3, 4, 5].map((k) => { const a = Math.PI / 3 * k + Math.PI / 6; return (cx + r * Math.cos(a)).toFixed(1) + ',' + (cy + r * Math.sin(a)).toFixed(1); }).join(' ');
+    let eyes;
+    if (s.state === 'working') eyes = '<g class="blink"><circle cx="' + (cx - 5) + '" cy="' + (cy - 2) + '" r="2"/><circle cx="' + (cx + 5) + '" cy="' + (cy - 2) + '" r="2"/></g><path d="M' + (cx - 4) + ' ' + (cy + 5) + ' q4 3 8 0" class="mouth"/>';
+    else if (s.state === 'idle') eyes = '<path d="M' + (cx - 7) + ' ' + (cy - 2) + 'h4M' + (cx + 3) + ' ' + (cy - 2) + 'h4" class="mouth"/><path d="M' + (cx - 3) + ' ' + (cy + 5) + 'h6" class="mouth"/>';
+    else if (s.state === 'stalled') eyes = '<circle cx="' + (cx - 5) + '" cy="' + (cy - 2) + '" r="3" class="hollow"/><circle cx="' + (cx + 5) + '" cy="' + (cy - 2) + '" r="3" class="hollow"/><path d="M' + (cx - 4) + ' ' + (cy + 7) + ' q4 -3 8 0" class="mouth"/>';
+    else if (s.state === 'failed') eyes = '<path d="M' + (cx - 7) + ' ' + (cy - 4) + 'l4 4m0 -4l-4 4M' + (cx + 3) + ' ' + (cy - 4) + 'l4 4m0 -4l-4 4" class="mouth"/><path d="M' + (cx - 4) + ' ' + (cy + 7) + ' q4 -3 8 0" class="mouth"/>';
+    else eyes = '<path d="M' + (cx - 7) + ' ' + (cy - 1) + ' q2 -2 4 0M' + (cx + 3) + ' ' + (cy - 1) + ' q2 -2 4 0" class="mouth"/>';
+    return '<polygon points="' + hex + '" class="head ' + vClass(s.vendor) + '"/>' + eyes;
+  }
+  function renderTopo() {
+    const wrap = $('topoWrap');
+    $('topoBtn').textContent = S.topo ? t('topo.hide') : t('topo.show');
+    wrap.classList.toggle('closed', !S.topo);
+    if (!S.topo) { setHTML($('topo'), ''); return; }
+    const D = S.data, W = Math.max(320, $('topo').clientWidth || 800);
+    const perRow = Math.max(1, Math.floor((W - PAD * 2 + HG) / (NW + HG)));
+    const all = D.sessions.filter(visible);
+    const ids = new Set(all.map((s) => s.id));
+    const kids = new Map();
+    for (const s of all) if (s.parent && ids.has(s.parent)) { if (!kids.has(s.parent)) kids.set(s.parent, []); kids.get(s.parent).push(s); }
+    const live = (s, d) => ACTIVE.has(s.state) || (d < 20 && (kids.get(s.id) || []).some((k) => live(k, d + 1)));
+    let html = '', shown = 0;
+    for (const w of D.workspaces) {
+      const roots = all.filter((s) => (s.workspace || '~') === w.id && (!s.parent || !ids.has(s.parent)) && live(s, 0))
+        .sort((a, b) => (STATE_ORDER[a.state] - STATE_ORDER[b.state]) || (a.started - b.started));
+      if (!roots.length || shown > 48) continue;
+      // levels: roots, their children, grandchildren...; each level wraps into rows that fit the width
+      const levels = []; let cur = roots; const parentOf = new Map();
+      while (cur.length && levels.length < 6) {
+        levels.push(cur);
+        const next = [];
+        for (const p of cur) for (const k of (kids.get(p.id) || []).filter((k) => ACTIVE.has(k.state) || Date.now() - k.last < 3600e3).sort((a, b) => a.started - b.started)) { parentOf.set(k.id, p.id); next.push(k); }
+        cur = next;
+      }
+      const pos = new Map(); let y = HEAD;
+      for (const lv of levels) {
+        for (let i = 0; i < lv.length; i += perRow) {
+          const rowItems = lv.slice(i, i + perRow);
+          const rowW = rowItems.length * NW + (rowItems.length - 1) * HG;
+          let x = Math.max(PAD, (W - rowW) / 2);
+          for (const s of rowItems) { pos.set(s.id, { x, y }); x += NW + HG; shown++; }
+          y += NH + (i + perRow < lv.length ? 18 : VG);
+        }
+      }
+      const H = y - VG + PAD + 4;
+      let edges = '', nodes = '';
+      for (const [cid, pid] of parentOf) {
+        const a = pos.get(pid), b = pos.get(cid); if (!a || !b) continue;
+        const c = byId(cid), x1 = a.x + NW / 2, y1 = a.y + NH, x2 = b.x + NW / 2, y2 = b.y, my = (y1 + y2) / 2;
+        const d = 'M' + x1 + ' ' + y1 + ' C' + x1 + ' ' + my + ' ' + x2 + ' ' + my + ' ' + x2 + ' ' + y2;
+        const pid2 = 'e' + Math.abs(hashStr(cid));
+        edges += '<path id="' + pid2 + '" d="' + d + '" class="edge ' + esc(c.state) + '"/>';
+        if (c.state === 'working') edges += '<circle r="3" class="packet ' + vClass(c.vendor) + '"><animateMotion dur="' + (1.6 + (hashStr(cid) % 10) / 10) + 's" repeatCount="indefinite"><mpath href="#' + pid2 + '"/></animateMotion></circle>';
+
+      }
+      for (const [id, p] of pos) {
+        const s = byId(id);
+        const clip = (x, n) => (x.length > n ? x.slice(0, n - 1) + '…' : x);
+        const name = clip(s.label || s.name || '', 19), sub = clip(s.role || modelName(s.model) || s.tool, 24);
+        nodes += '<g class="node ' + esc(s.state) + (S.sel === id ? ' sel' : '') + '" data-id="' + esc(id) + '" tabindex="0" role="button" aria-label="' + esc((s.label || s.name) + ', ' + t('state.' + s.state)) + '">' +
+          '<rect x="' + p.x + '" y="' + p.y + '" width="' + NW + '" height="' + NH + '" rx="12" class="card"/>' + face(s, p.x, p.y) +
+          '<text x="' + (p.x + 46) + '" y="' + (p.y + 24) + '" class="nname">' + esc(name) + '</text>' +
+          '<text x="' + (p.x + 46) + '" y="' + (p.y + 41) + '" class="nsub ' + vClass(s.vendor) + '">' + esc(sub) + '</text>' +
+          (s.state === 'stalled' || s.state === 'failed' ? '<g class="alert"><circle cx="' + (p.x + NW - 6) + '" cy="' + (p.y + 6) + '" r="9"/><text x="' + (p.x + NW - 6) + '" y="' + (p.y + 10.5) + '" text-anchor="middle">!</text></g>' : '') +
+          '<title>' + esc(t('state.' + s.state) + (s.state_why ? ': ' + s.state_why : '') + ' — ' + (s.task || '')) + '</title></g>';
+      }
+      html += '<svg class="band" viewBox="0 0 ' + W + ' ' + H + '" width="100%" height="' + H + '" role="group" aria-label="' + esc(w.name) + '">' +
+        '<rect x="1" y="1" width="' + (W - 2) + '" height="' + (H - 2) + '" rx="14" class="bandbg"/>' +
+        '<text x="' + PAD + '" y="20" class="bandname">' + esc(w.id === '~' ? t('room.unknown') : w.name) + '</text>' + edges + nodes + '</svg>';
+    }
+    setHTML($('topo'), html || '<div class="hint" style="padding:6px 2px 4px">' + esc(t('topo.empty')) + '</div>');
+  }
+  function hashStr(s) { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return Math.abs(h); }
+
+  const CHEV = '<svg class="chev" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M4 2.5 7.5 6 4 9.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  function subsPill(list, open) {
+    if (!list.length) return '';
+    const work = list.filter((k) => k.state === 'working').length, bad = list.filter((k) => k.state === 'stalled' || k.state === 'failed').length;
+    return '<button class="subs' + (open ? ' open' : '') + (bad ? ' bad' : work ? ' live' : '') + '" data-kids="' + esc(list[0].parent) + '" aria-expanded="' + open + '">' + CHEV +
+      esc(list.length === 1 ? t('row.sub') : t('row.subs', { n: list.length })) + (bad ? '<i class="bad"></i>' : work ? '<i class="ok"></i>' : '') + '</button>';
+  }
+  function sameStart(a, b) { const x = String(a || '').replace(/[.…]+$/, '').trim().toLowerCase(); return !!x && String(b || '').trim().toLowerCase().startsWith(x); }
+  function row(s, depth, list, kOpen) {
+    list = list || [];
+    const exp = S.openRows.has(s.id);
     const isSession = s.kind === 'session';
     const title = s.label || (isSession ? (s.task || s.tool) : s.name);
     const second = isSession ? (s.label && s.label !== s.task ? s.task : s.last_action) : s.task;
@@ -180,16 +273,20 @@
     const ticks = beat.map((v) => '<i' + (v ? ' class="on" style="height:' + (3 + Math.round((v / max) * 17)) + 'px"' : '') + '></i>').join('');
     const running = (s.state === 'done' || s.state === 'failed' ? s.last : now()) - (s.started || s.last);
     const stateTxt = t('state.' + s.state) + (s.state_why ? ': ' + s.state_why : '');
-    return '<div class="agent ' + esc(s.state) + (depth ? ' child' : '') + '" role="listitem" tabindex="0" data-id="' + esc(s.id) + '" aria-selected="' + (S.sel === s.id) + '"' + (depth ? ' style="--depth:' + depth + '"' : '') + '>' +
+    const meta = [s.branch && s.branch !== 'HEAD' ? t('insp.branch') + ': ' + s.branch : '', s.cwd ? t('insp.folder') + ': ' + s.cwd : '', s.started ? t('insp.started') + ': ' + fullTime(s.started) : ''].filter(Boolean);
+    return '<div class="agent ' + esc(s.state) + (depth ? ' child' : '') + (exp ? ' open' : '') + '" role="listitem" tabindex="0" aria-expanded="' + exp + '" data-id="' + esc(s.id) + '" aria-selected="' + (S.sel === s.id) + '"' + (depth ? ' style="--depth:' + depth + '"' : '') + '>' +
       '<span class="dot ' + esc(s.state) + '" title="' + esc(stateTxt) + '"><span class="sr">' + esc(stateTxt) + '</span></span>' +
-      '<div class="who"><div class="task" style="color:var(--ink)"><b>' + esc(title) + '</b>' + (!isSession && s.role && s.role !== s.task ? '<span class="role">' + esc(s.role) + '</span>' : '') + '</div>' +
-      (second ? '<div class="task">' + esc(second) + '</div>' : '') + (third ? '<div class="act">' + esc(third) + '</div>' : '') + '</div>' +
+      '<div class="who"><div class="line">' + CHEV + '<b>' + esc(title) + '</b>' + (!isSession && s.role && s.role !== s.task ? '<span class="role">' + esc(s.role) + '</span>' : '') +
+      (!exp && second && !sameStart(title, second) ? '<span class="peek">' + esc(second) + '</span>' : '') + subsPill(list, kOpen) + '</div>' +
+      '</div>' +
       '<div class="tm"><div class="tool">' + esc(s.tool) + (s.client && s.client !== 'cli' ? ' <span style="color:var(--ink-3)">' + esc(s.client) + '</span>' : '') + '</div>' +
       '<div class="model ' + vClass(s.vendor) + '">' + esc(modelName(s.model) || '–') + '</div></div>' +
       '<div class="person" title="' + esc(s.account || '') + '">' + esc(s.user || '–') + '</div>' +
       '<div class="beat ' + vClass(s.vendor) + '" title="' + esc(t('usage.spark')) + '">' + ticks + '</div>' +
       '<div class="num">' + esc(dur(running)) + '<small>' + esc(ago(s.last)) + '</small></div>' +
       '<div class="num tok">' + esc(num(s.tokens_tree ? s.tokens_tree.in + s.tokens_tree.cache + s.tokens_tree.out : 0)) + '<small>token</small></div>' +
+      (exp ? '<div class="more">' + (s.state_why ? '<div class="why ' + esc(s.state) + '">' + esc(stateTxt) + '</div>' : '') + (second ? '<div class="task">' + esc(second) + '</div>' : '') + (third ? '<div class="act">' + esc(third) + '</div>' : '') +
+        (meta.length ? '<div class="meta">' + meta.map((m) => '<span>' + esc(m) + '</span>').join('') + '</div>' : '') + '</div>' : '') +
       '</div>';
   }
 
@@ -271,7 +368,7 @@
     if (S.tab === 'result') return tr.result ? '<div class="pre">' + esc(tr.result) + '</div>' : '<div class="hint">' + esc(t('insp.noResult')) + '</div>';
     if (!tr.rows.length) return '<div class="hint">' + esc(t('insp.noRows')) + '</div>';
     const rows = [...tr.rows].reverse().map((r) => {
-      const label = r.kind === 'in' ? t('insp.activity') && (S.lang === 'tr' ? 'görev' : 'prompt') : r.tool;
+      const label = r.kind === 'in' ? t('row.prompt') : r.tool;
       const tk = r.tout != null ? num((r.tin || 0) + (r.tc || 0)) + ' / ' + num(r.tout) : '';
       return '<div class="row ' + esc(r.err ? 'err' : r.kind) + '"><div class="rh"><b>' + esc(label) + '</b>' + (r.from ? '<span style="color:var(--ink-3)">' + esc(r.from) + '</span>' : '') +
         '<span class="t" title="' + esc(fullTime(r.ts)) + '">' + esc(tk ? tk + '  ' : '') + esc(r.ts ? hhmm(new Date(r.ts)) : '') + (r.dur ? ' · ' + esc(dur(r.dur)) : '') + (r.running ? ' · …' : '') + '</span></div>' +
@@ -294,7 +391,7 @@
     if (S.sel === id) return;
     S.sel = id; S.tab = 'activity';
     if (S.traceFor !== id) { S.trace = null; S.traceFor = null; }
-    renderRooms(); renderSide(); loadTrace();
+    renderTopo(); renderRooms(); renderSide(); loadTrace();
     if (id) $('side').scrollTop = 0;
   }
 
@@ -335,26 +432,64 @@
   // ---------------------------------------------------------------- events
   function applyStatic() {
     document.documentElement.lang = S.lang;
+    document.documentElement.dir = (window.LANGS.find((l) => l.id === S.lang) || {}).dir || 'ltr';
     document.querySelectorAll('[data-i18n]').forEach((el) => { el.textContent = t(el.dataset.i18n); });
     document.querySelectorAll('[data-i18n-ph]').forEach((el) => { el.placeholder = t(el.dataset.i18nPh); });
-    $('langBtn').textContent = S.lang === 'tr' ? 'EN' : 'TR';
+    $('langBtn').setAttribute('aria-label', t('lang.label')); $('langBtn').title = t('lang.label');
+    $('langMenu').innerHTML = window.LANGS.map((l) => '<button role="menuitemradio" aria-checked="' + (l.id === S.lang) + '" data-lang="' + l.id + '" lang="' + l.id + '">' + esc(l.name) + '</button>').join('');
     $('pauseBtn').textContent = S.paused ? t('resume') : t('pause');
     $('hours').value = String(S.hours); $('showDone').checked = S.showDone;
   }
   $('vOffice').onclick = () => setView('office');
   $('vStudio').onclick = () => setView('studio');
   $('pauseBtn').onclick = () => { S.paused = !S.paused; $('pauseBtn').setAttribute('aria-pressed', S.paused); applyStatic(); renderLive(); if (!S.paused) { poll(); loadTrace(); } };
-  $('langBtn').onclick = () => { S.lang = S.lang === 'tr' ? 'en' : 'tr'; localStorage.setItem('ao.lang', S.lang); applyStatic(); if (S.data) render(); };
+  const langMenu = (open) => { $('langMenu').hidden = !open; $('langBtn').setAttribute('aria-expanded', open); if (open) { const c = $('langMenu').querySelector('[aria-checked="true"]'); if (c) c.focus(); } };
+  $('langBtn').onclick = (e) => { e.stopPropagation(); langMenu($('langMenu').hidden); };
+  $('langMenu').onclick = (e) => {
+    const b = e.target.closest('[data-lang]'); if (!b) return;
+    S.lang = b.dataset.lang; localStorage.setItem('ao.lang', S.lang); langMenu(false); applyStatic();
+    for (const id of ['kpis', 'rooms', 'side', 'toolChips', 'topo']) if ($(id)) $(id)._html = null;
+    if (S.data) render();
+    if (studio) studio.relabel();
+    $('langBtn').focus();
+  };
+  $('langMenu').onkeydown = (e) => {
+    const items = [...$('langMenu').querySelectorAll('button')], i = items.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length].focus(); }
+    else if (e.key === 'Escape') { e.stopPropagation(); langMenu(false); $('langBtn').focus(); }
+  };
+  document.addEventListener('click', (e) => { if (!$('langMenu').hidden && !e.target.closest('.lang')) langMenu(false); });
   $('hours').onchange = (e) => { S.hours = +e.target.value; localStorage.setItem('ao.hours', S.hours); renderRooms(); };
   $('showDone').onchange = (e) => { S.showDone = e.target.checked; localStorage.setItem('ao.done', S.showDone ? '1' : '0'); renderRooms(); };
   $('q').oninput = (e) => { S.q = e.target.value.trim().toLowerCase(); renderRooms(); };
   $('toolChips').onclick = (e) => { const b = e.target.closest('[data-tool]'); if (!b) return; S.tool = b.dataset.tool; renderChips(); renderRooms(); };
   $('rooms').onclick = (e) => {
     const more = e.target.closest('[data-more]');
-    if (more) { const id = more.dataset.more; if (S.openRooms.has(id)) S.openRooms.delete(id); else S.openRooms.add(id); renderRooms(); return; }
-    const a = e.target.closest('.agent'); if (a) select(S.sel === a.dataset.id ? null : a.dataset.id);
+    if (more) { toggleSet(S.openRooms, more.dataset.more); renderRooms(); return; }
+    const k = e.target.closest('[data-kids]');
+    if (k) { toggleSet(S.openKids, k.dataset.kids); renderRooms(); renderTopo(); return; }
+    const rh = e.target.closest('[data-toggle-room]');
+    if (rh) { toggleRoom(rh.dataset.toggleRoom); return; }
+    const a = e.target.closest('.agent'); if (a) toggleRow(a.dataset.id);
   };
-  $('rooms').onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { const a = e.target.closest('.agent'); if (a) { e.preventDefault(); select(a.dataset.id); } } };
+  $('topoBtn').onclick = () => { S.topo = !S.topo; localStorage.setItem('ao.topo', S.topo ? '1' : '0'); renderTopo(); };
+  $('topo').onclick = (e) => { const n = e.target.closest('.node'); if (n) select(S.sel === n.dataset.id ? null : n.dataset.id); };
+  $('topo').onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { const n = e.target.closest('.node'); if (n) { e.preventDefault(); select(n.dataset.id); } } };
+  let topoW = 0;
+  new ResizeObserver(() => { const w = $('topo').clientWidth; if (S.data && Math.abs(w - topoW) > 30) { topoW = w; renderTopo(); } }).observe($('topo'));
+  $('rooms').onkeydown = (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    if (e.target.matches('button')) return;
+    const rh = e.target.closest('[data-toggle-room]'); if (rh) { e.preventDefault(); toggleRoom(rh.dataset.toggleRoom); return; }
+    const a = e.target.closest('.agent'); if (a) { e.preventDefault(); toggleRow(a.dataset.id); }
+  };
+  function toggleSet(set, id) { if (set.has(id)) set.delete(id); else set.add(id); }
+  function toggleRoom(id) { toggleSet(S.closedRooms, id); localStorage.setItem('ao.closed', JSON.stringify([...S.closedRooms])); renderRooms(); }
+  function toggleRow(id) {
+    if (S.openRows.has(id)) { S.openRows.delete(id); if (S.sel === id) select(null); }
+    else { S.openRows.add(id); select(id); }
+    renderRooms();
+  }
   $('side').onclick = (e) => {
     if (e.target.closest('#back')) { select(null); return; }
     const tab = e.target.closest('[data-tab]');
