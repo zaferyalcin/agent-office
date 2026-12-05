@@ -1,0 +1,10 @@
+{
+  "port": 4777,
+  "host": "127.0.0.1",
+  "providers": {
+    "claude-code": { "enabled": true, "quota": "off" },
+    "codex": { "enabled": true },
+    "gemini-cli": { "enabled": true },
+    "antigravity": { "enabled": true, "runs": "" }
+  }
+}

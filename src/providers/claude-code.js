@@ -1,0 +1,316 @@
+'use strict';
+// Claude Code: ~/.claude/projects/<project>/<session>.jsonl, subagents in <session>/subagents/agent-*.jsonl.
+// Read only. Each file is tailed incrementally; only compact facts are kept in memory.
+const os = require('os');
+const path = require('path');
+const https = require('https');
+const {
+  MIN, HOUR, DAY, short, cut, tryJSON, statOrNull, listDir, readJSONFile, readText, JsonlTail, Samples, firstLine,
+} = require('../util');
+
+const MAX_FIRST = 24 * 1024 * 1024;
+// bookkeeping records Claude Code writes next to the conversation; never needed here
+const SKIP_HEAD = /^\{"type":"(api-|data-flow|queue-|attachment|file-history|tools-used|derived-from|atis|denial|artifact|cost-state|mode|last-prompt|progress)/;
+
+function textOf(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content.filter((b) => b && b.type === 'text').map((b) => b.text || '').join('\n');
+}
+function cleanPrompt(t) {
+  t = String(t || '');
+  const note = /<note>\s*([\s\S]*?)\s*<\/note>/.exec(t);
+  if (note) t = note[1];
+  const cmd = /<command-name>([^<]*)<\/command-name>[\s\S]*?(?:<command-args>([^<]*)<\/command-args>)?/.exec(t);
+  if (cmd) return (cmd[1] + ' ' + (cmd[2] || '')).trim();
+  return t.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').replace(/<[^>\n]{1,80}>/g, '').trim();
+}
+function toolArg(name, input) {
+  input = input || {};
+  const v = input.command || input.file_path || input.path || input.pattern || input.url || input.query
+    || input.description || input.prompt || input.skill || '';
+  return short((name === 'Bash' && input.description ? input.description + ': ' : '') + (typeof v === 'string' ? v : JSON.stringify(v)), 200);
+}
+
+class Session {
+  constructor(id, file, meta) {
+    this.id = id; this.file = file; this.tail = new JsonlTail(file, { maxFirst: MAX_FIRST, skipHead: SKIP_HEAD, maxLine: 64 * 1024, onBig: (b, x, y) => this.bigLine(b, x, y) });
+    this.meta = meta || null;
+    this.reset();
+  }
+  reset() {
+    this.seen = new Set(); this.samples = new Samples(); this.models = {}; this.tokens = { in: 0, cache: 0, out: 0 };
+    this.first = 0; this.last = 0; this.steps = 0; this.cwd = ''; this.branch = ''; this.client = ''; this.version = '';
+    this.prompt = ''; this.metaPrompt = ''; this.title = ''; this.end = ''; this.lastAction = ''; this.pendingTools = 0;
+    this.files = new Map(); this.limits = [];
+  }
+  update() {
+    const r = this.tail.update((line) => this.line(line));
+    if (r === 'reset') { this.reset(); this.tail.update((line) => this.line(line)); }
+    return r;
+  }
+  // A very long line is almost always a user record carrying a large tool result or a pasted image.
+  // Only what the state needs is read from it, without decoding the whole line.
+  bigLine(buf, a, b) {
+    const tail = buf.toString('utf8', Math.max(a, b - 4096), b);
+    if (!tail.includes('"type":"user"') && !buf.toString('utf8', a, Math.min(b, a + 600)).includes('"type":"user"')) return;
+    const ts = Date.parse((/"timestamp":"([^"]+)"/.exec(tail) || [])[1]) || 0;
+    if (ts) { if (!this.first || ts < this.first) this.first = ts; if (ts > this.last) this.last = ts; }
+    let n = 0, pos = a;
+    for (;;) { const k = buf.indexOf('"type":"tool_result"', pos); if (k < 0 || k >= b) break; n++; pos = k + 20; }
+    if (n) { this.pendingTools = Math.max(0, this.pendingTools - n); this.end = this.pendingTools ? 'tool' : ''; }
+    else this.end = '';
+  }
+  line(text) {
+    // cheap pre-filter: skip the large bookkeeping records Claude Code also writes
+    if (!(text.includes('"type":"assistant"') || text.includes('"type":"user"') || text.includes('-title"') || text.includes('"type":"summary"'))) return;
+    const o = tryJSON(text); if (!o || typeof o !== 'object') return;
+    const ts = Date.parse(o.timestamp) || 0;
+    if (o.type === 'ai-title' || o.type === 'custom-title' || o.type === 'summary') {
+      const t = o.title || o.customTitle || o.aiTitle || o.summary;
+      if (t && (o.type === 'custom-title' || !this.title)) this.title = short(t, 160);
+      return;
+    }
+    if (o.type !== 'user' && o.type !== 'assistant') return;
+    if (ts) { if (!this.first || ts < this.first) this.first = ts; if (ts > this.last) this.last = ts; }
+    if (o.cwd) this.cwd = o.cwd;
+    if (o.gitBranch) this.branch = o.gitBranch;
+    if (o.entrypoint) this.client = o.entrypoint;
+    if (o.version) this.version = o.version;
+    const msg = o.message || {};
+    if (o.type === 'user') {
+      const c = msg.content;
+      const isResult = Array.isArray(c) && c.some((b) => b && b.type === 'tool_result');
+      if (isResult) {
+        this.pendingTools = Math.max(0, this.pendingTools - c.filter((b) => b && b.type === 'tool_result').length);
+        this.end = this.pendingTools ? 'tool' : '';
+        return;
+      }
+      const t = cleanPrompt(textOf(c));
+      if (!t) return;
+      if (o.isMeta || o.textNotTyped) { if (!this.metaPrompt) this.metaPrompt = t; }
+      else if (!this.prompt) this.prompt = t;
+      if (/^\[Request interrupted/.test(t)) this.end = 'canceled'; else this.end = '';
+      return;
+    }
+    // assistant: one API message may span several lines (one per content block); count usage once per message id
+    const content = Array.isArray(msg.content) ? msg.content : [];
+    for (const b of content) {
+      if (b && b.type === 'tool_use') {
+        this.lastAction = b.name + (toolArg(b.name, b.input) ? ': ' + toolArg(b.name, b.input) : '');
+        this.pendingTools++;
+        const fp = b.input && (b.input.file_path || b.input.notebook_path);
+        if (fp && /^(Write|Edit|MultiEdit|NotebookEdit)$/.test(b.name)) this.files.set(fp, b.name === 'Write' && !this.files.has(fp) ? 'created' : 'edited');
+      }
+    }
+    if (o.apiErrorParams && o.apiErrorParams.rate_limit_info) {
+      const li = o.apiErrorParams.rate_limit_info;
+      if (li.resetsAt) this.limits.push({ ts, kind: li.rateLimitType || '', resetsAt: li.resetsAt * 1000 });
+    }
+    const id = msg.id || o.uuid;
+    if (this.seen.has(id)) { this.stopReason(msg); return; }
+    this.seen.add(id);
+    if (msg.model && msg.model !== '<synthetic>') {
+      this.steps++;
+      const u = msg.usage || {};
+      const tin = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0), tc = u.cache_read_input_tokens || 0, tout = u.output_tokens || 0;
+      if (tin || tc || tout) {
+        const m = this.models[msg.model] || (this.models[msg.model] = { in: 0, cache: 0, out: 0 });
+        m.in += tin; m.cache += tc; m.out += tout;
+        this.tokens.in += tin; this.tokens.cache += tc; this.tokens.out += tout;
+        this.samples.add(ts, msg.model, tin, tc, tout);
+      }
+    }
+    this.stopReason(msg);
+  }
+  stopReason(msg) {
+    if (msg.stop_reason === 'end_turn' || msg.stop_reason === 'stop_sequence') { this.end = 'turn'; this.pendingTools = 0; }
+    else if (msg.stop_reason === 'tool_use') this.end = 'tool';
+    else if (msg.stop_reason === 'refusal') this.end = 'error';
+  }
+}
+
+class ClaudeCode {
+  constructor(cfg) {
+    const base = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+    this.id = 'claude-code'; this.label = 'Claude Code';
+    this.root = (cfg && cfg.root) || path.join(base, 'projects');
+    this.configFile = process.env.CLAUDE_CONFIG_DIR ? path.join(base, '.claude.json') : path.join(os.homedir(), '.claude.json');
+    this.credFile = path.join(base, '.credentials.json');
+    this.quotaMode = (cfg && cfg.quota) || process.env.AO_CLAUDE_QUOTA || 'off';
+    this.sessions = new Map();
+    this.acct = null; this.acctAt = 0;
+    this.q = { checked: 0, tried: 0, busy: false, windows: null, error: null };
+  }
+  available() { return !!statOrNull(this.root); }
+  account() {
+    if (Date.now() - this.acctAt < 5 * MIN) return this.acct;
+    this.acctAt = Date.now();
+    const j = readJSONFile(this.configFile);
+    const a = j && j.oauthAccount;
+    this.acct = a ? { name: a.displayName || a.fullName || '', email: a.emailAddress || '', org: a.organizationName || '' } : null;
+    return this.acct;
+  }
+  scan(now, windowMs) {
+    const dirs = listDir(this.root) || [];
+    const seen = new Set(), from = now - windowMs;
+    for (const d of dirs) {
+      if (!d.isDirectory()) continue;
+      const pdir = path.join(this.root, d.name);
+      for (const f of listDir(pdir) || []) {
+        if (!f.isFile() || !f.name.endsWith('.jsonl')) continue;
+        const file = path.join(pdir, f.name);
+        const sid = f.name.slice(0, -6);
+        const st = statOrNull(file);
+        const subDir = path.join(pdir, sid, 'subagents');
+        const subSt = statOrNull(subDir);
+        const fresh = st && st.mtimeMs >= from;
+        if (fresh) this.track('cc:' + sid, file, null, seen);
+        if (subSt && subSt.mtimeMs >= from - DAY) {
+          for (const sf of listDir(subDir) || []) {
+            if (!sf.name.endsWith('.jsonl')) continue;
+            const sfile = path.join(subDir, sf.name), sst = statOrNull(sfile);
+            if (!sst || sst.mtimeMs < from) continue;
+            const aid = sf.name.slice(0, -6);
+            const meta = readJSONFile(path.join(subDir, aid + '.meta.json')) || {};
+            meta.parent = 'cc:' + sid;
+            if (!this.sessions.has('cc:' + sid)) this.track('cc:' + sid, file, null, seen);
+            this.track('cc:' + sid + '/' + aid, sfile, meta, seen);
+          }
+        }
+      }
+    }
+    for (const id of [...this.sessions.keys()]) if (!seen.has(id)) this.sessions.delete(id);
+    const acct = this.account();
+    const out = [];
+    for (const s of this.sessions.values()) {
+      s.samples.prune(now - 8 * DAY);
+      if (!s.steps && !s.prompt && !s.metaPrompt) continue;
+      const m = s.meta;
+      let best = null, bestOut = -1;
+      for (const k in s.models) if (s.models[k].out > bestOut) { best = k; bestOut = s.models[k].out; }
+      out.push({
+        id: s.id, provider: this.id, tool: this.label,
+        kind: m ? 'subagent' : 'session', parent: m ? m.parent : null,
+        name: m ? (m.agentType || 'subagent') : 'Claude Code',
+        role: m ? (m.description || '') : '',
+        task: s.title || short(firstLine(s.prompt || s.metaPrompt || (m && m.description) || ''), 160),
+        cwd: s.cwd, branch: s.branch, client: s.client ? s.client.replace(/^claude-/, '') : 'cli',
+        user: acct ? acct.name : '', account: acct ? acct.email : '',
+        started: s.first, last: s.last, steps: s.steps,
+        model: best || (m && m.model) || null, models: s.models, tokens: s.tokens,
+        end: m ? (m.finished || s.end === 'turn' ? 'final' : s.end) : s.end,
+        interactive: !m, last_action: s.lastAction, partial: s.tail.partial,
+        n_files: s.files.size, samples: s.samples,
+      });
+    }
+    return out;
+  }
+  track(id, file, meta, seen) {
+    seen.add(id);
+    let s = this.sessions.get(id);
+    if (!s) { s = new Session(id, file, meta); this.sessions.set(id, s); }
+    else if (meta) s.meta = meta;
+    s.update();
+  }
+
+  // Exact limits: a rejected request records its reset time; the opt-in usage check reports both windows.
+  quotas(now) {
+    this.refreshQuota(now);
+    const windows = [];
+    if (this.q.windows) windows.push(...this.q.windows);
+    else {
+      let hit = null;
+      let lastOk = 0;
+      for (const s of this.sessions.values()) {
+        for (const l of s.limits) if (l.resetsAt > now && (!hit || l.ts > hit.ts)) hit = l;
+        const list = s.samples.list; if (list.length && list[list.length - 1][0] > lastOk) lastOk = list[list.length - 1][0];
+      }
+      // a limit that was hit and then followed by successful requests no longer applies (new plan, extra usage, other account)
+      if (hit && lastOk > hit.ts) hit = null;
+      const kinds = [['five_hour', '5h'], ['seven_day', 'week']];
+      for (const [k, w] of kinds) {
+        if (hit && hit.kind === k) windows.push({ window: w, left_pct: 0, resets_at: hit.resetsAt, source: 'limit reached' });
+        else windows.push({ window: w, left_pct: null, resets_at: null, note: this.quotaMode === 'oauth' ? (this.q.error || 'checking') : 'not exposed in local files' });
+      }
+    }
+    if (!this.sessions.size && !this.q.windows) return [];
+    return [{ id: 'claude-code', tool: this.label, label: 'Claude subscription', vendors: ['anthropic'], windows, checked: this.q.checked || null, error: this.q.windows ? null : this.q.error, optin: this.quotaMode !== 'oauth' }];
+  }
+  refreshQuota(now) {
+    if (this.quotaMode !== 'oauth' || this.q.busy || now - this.q.tried < 2 * MIN) return;
+    const cred = readJSONFile(this.credFile);
+    const tok = cred && cred.claudeAiOauth && cred.claudeAiOauth.accessToken;
+    this.q.tried = now;
+    if (!tok) { this.q.error = 'no local sign-in found'; return; }
+    this.q.busy = true;
+    const req = https.request({
+      host: 'api.anthropic.com', path: '/api/oauth/usage', method: 'GET', timeout: 15000,
+      headers: { Authorization: 'Bearer ' + tok, 'anthropic-beta': 'oauth-2025-04-20', 'User-Agent': 'agent-office' },
+    }, (res) => {
+      let body = ''; res.setEncoding('utf8'); res.on('data', (d) => { if (body.length < 1e5) body += d; });
+      res.on('end', () => {
+        this.q.busy = false;
+        const j = tryJSON(body);
+        if (res.statusCode !== 200 || !j) { this.q.error = 'usage check failed (' + res.statusCode + ')'; return; }
+        const w = [];
+        const add = (o, window, label) => { if (o && typeof o.utilization === 'number') w.push({ window, label, left_pct: Math.max(0, Math.round(100 - o.utilization)), resets_at: Date.parse(o.resets_at) || null }); };
+        add(j.five_hour, '5h'); add(j.seven_day, 'week');
+        add(j.seven_day_opus, 'week', 'Weekly, Opus'); add(j.seven_day_sonnet, 'week', 'Weekly, Sonnet');
+        this.q.windows = w.length ? w : null; this.q.checked = Date.now(); this.q.error = w.length ? null : 'no limits in the answer';
+      });
+    });
+    req.on('timeout', () => req.destroy(new Error('timeout')));
+    req.on('error', (e) => { this.q.busy = false; this.q.error = 'usage check failed: ' + e.message; });
+    req.end();
+  }
+
+  trace(id, limit) {
+    const s = this.sessions.get(id); if (!s) return null;
+    const txt = (s.tail.size > 4 * 1024 * 1024 ? require('../util').tailText(s.file, 4 * 1024 * 1024) : readText(s.file)) || '';
+    const rows = [], pending = new Map(), seen = new Set();
+    let firstPrompt = null, lastAnswer = null;
+    for (const line of txt.split('\n')) {
+      if (!(line.includes('"type":"assistant"') || line.includes('"type":"user"'))) continue;
+      const o = tryJSON(line); if (!o || !o.message) continue;
+      const ts = Date.parse(o.timestamp) || 0, msg = o.message, c = msg.content;
+      if (o.type === 'user') {
+        if (Array.isArray(c) && c.some((b) => b && b.type === 'tool_result')) {
+          for (const b of c) if (b && b.type === 'tool_result') {
+            const r = pending.get(b.tool_use_id);
+            const res = typeof b.content === 'string' ? b.content : textOf(b.content);
+            if (r) { r.res = cut(res, 300); r.dur = ts - r.ts; if (b.is_error) r.err = 1; pending.delete(b.tool_use_id); }
+          }
+          continue;
+        }
+        const t = cleanPrompt(textOf(c)); if (!t) continue;
+        if (!firstPrompt) firstPrompt = t;
+        rows.push({ ts, kind: o.isMeta ? 'msg' : 'in', tool: o.isMeta ? 'message' : 'prompt', text: cut(t, 300) });
+        continue;
+      }
+      const u = msg.usage || {};
+      const first = !seen.has(msg.id); seen.add(msg.id);
+      for (const b of Array.isArray(c) ? c : []) {
+        if (b.type === 'tool_use') {
+          const r = { ts, kind: b.name === 'Agent' || b.name === 'Task' ? 'sub' : 'tool', tool: b.name, arg: toolArg(b.name, b.input), model: msg.model };
+          rows.push(r); pending.set(b.id, r);
+        } else if (b.type === 'text' && b.text && b.text.trim()) {
+          rows.push({ ts, kind: 'answer', tool: 'text', text: cut(b.text.trim(), 300), model: msg.model });
+          lastAnswer = b.text;
+        }
+      }
+      if (first && rows.length && (u.output_tokens || u.input_tokens)) {
+        const r = rows[rows.length - 1];
+        r.tin = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0); r.tc = u.cache_read_input_tokens || 0; r.tout = u.output_tokens || 0;
+      }
+    }
+    for (const r of pending.values()) r.running = 1;
+    return {
+      rows: limit === 'all' ? rows : rows.slice(-(Number(limit) || 30)), total: rows.length, partial: s.tail.partial,
+      task_full: firstPrompt || s.prompt || s.metaPrompt, result: lastAnswer ? cut(lastAnswer, 6000) : null,
+      files: [...s.files].map(([p, op]) => ({ path: p, op })).slice(-200), commands: [], messages: [],
+    };
+  }
+}
+
+module.exports = ClaudeCode;

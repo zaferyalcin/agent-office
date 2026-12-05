@@ -1,0 +1,4 @@
+node_modules/
+agent-office.config.json
+*.log
+.DS_Store

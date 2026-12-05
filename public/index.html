@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Office</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <h1>Agent Office</h1>
+    <div class="live" id="live"><i></i><span id="liveText">Connecting</span></div>
+  </div>
+  <div class="kpis" id="kpis" aria-live="polite"></div>
+  <div class="actions">
+    <div class="seg" role="group" aria-label="View">
+      <button id="vOffice" aria-pressed="true" data-i18n="view.office">Office</button>
+      <button id="vStudio" aria-pressed="false" data-i18n="view.studio">Studio</button>
+    </div>
+    <button class="btn" id="pauseBtn" aria-pressed="false" data-i18n="pause">Pause</button>
+    <button class="btn" id="langBtn" aria-label="Language">TR</button>
+  </div>
+</header>
+
+<div class="main">
+  <section class="col col-left" aria-labelledby="roomsTitle">
+    <div class="bar">
+      <h2 id="roomsTitle" data-i18n="rooms.title">Workspaces</h2>
+      <input class="search" id="q" type="search" data-i18n-ph="search" placeholder="Find an agent, task or folder">
+      <span id="toolChips"></span>
+      <select class="sel" id="hours" aria-label="Time window">
+        <option value="1">1 h</option><option value="6">6 h</option><option value="24" selected>24 h</option><option value="168">7 d</option>
+      </select>
+      <label class="tog"><input type="checkbox" id="showDone"> <span data-i18n="showDone">Show finished</span></label>
+    </div>
+    <div id="notice" class="notice" hidden></div>
+    <div id="rooms"></div>
+  </section>
+  <aside class="col col-right" id="side" aria-label="Usage and details"></aside>
+</div>
+<div id="studio" aria-label="Studio, a 3D view of the office"></div>
+
+<script src="i18n.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
