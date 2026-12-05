@@ -67,7 +67,7 @@ test('state rules', () => {
 });
 
 test('labels say what an agent works on', () => {
-  assert.strictEqual(labelFor({ kind: 'session', task: 'Read C:\\Game Development\\agy-out\\characters-ual\\TASK.md and carry it through' }), 'characters-ual');
+  assert.strictEqual(labelFor({ kind: 'session', task: 'Read C:\\My Projects\\agy-out\\characters-ual\\TASK.md and carry it through' }), 'characters-ual');
   assert.strictEqual(labelFor({ kind: 'session', task: 'Read C:\\work\\asset-library\\TASK-GALLERY.md and do it' }), 'asset-library gallery');
   assert.strictEqual(labelFor({ kind: 'subagent', name: 'gem-coder', task: 'x' }), 'gem-coder');
   assert.strictEqual(labelFor({ kind: 'session', task: 'Fix the login button on Safari' }), 'Fix the login button on Safari');

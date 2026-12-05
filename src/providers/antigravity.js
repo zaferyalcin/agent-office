@@ -7,7 +7,7 @@ const core = require('./antigravity-core');
 const { MIN, DAY, Samples, readJSONFile, statOrNull } = require('../util');
 const { guessDir } = require('../workspace');
 
-// absolute paths inside free text; Windows paths may contain spaces ("C:\Game Development\...")
+// absolute paths inside free text; Windows paths may contain spaces ("C:\My Projects\...")
 const PATH_RE = /(?:[a-zA-Z]:\\(?:[^\\"'<>|*?\r\n:]+\\?)+|\/(?:home|Users|mnt|srv|opt|var|tmp)\/[^\s"'<>|*?\r\n]+)/g;
 
 class Antigravity {
