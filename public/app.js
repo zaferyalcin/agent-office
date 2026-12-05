@@ -498,7 +498,7 @@
   document.addEventListener('keydown', (e) => {
     if (e.target.matches('input, select, textarea')) { if (e.key === 'Escape') e.target.blur(); return; }
     if (e.key === '/') { e.preventDefault(); $('q').focus(); }
-    else if (e.key === 'Escape') select(null);
+    else if (e.key === 'Escape') { if (S.view === 'studio' && studio && studio.onEscape) studio.onEscape(); else select(null); }
     else if (e.key === 'v' || e.key === 'V') setView(S.view === 'office' ? 'studio' : 'office');
     else if ((e.key === 'j' || e.key === 'k') && S.view === 'office') {
       const rows = [...document.querySelectorAll('.agent')]; if (!rows.length) return;
