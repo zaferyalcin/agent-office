@@ -12,12 +12,13 @@ A local, read-only dashboard that shows every coding agent running on your compu
 
 ### Videos
 
-[![Full tour of Agent Office: install, every feature, with captions](docs/tour-poster.jpg)](docs/tour.mp4)
+[![Full tour of Agent Office: install, every feature, narrated and captioned](docs/tour-poster.jpg)](docs/tour.mp4)
 
-- [**Full tour** (4.5 min, captioned)](docs/tour.mp4): installing it, then every feature with a caption that says what it does.
-- [**Short demo** (40 s)](docs/demo.mp4): the key features only.
+- [**Full tour** (4 min, narrated, captioned, 1920x1080)](docs/tour.mp4): installing it, then every feature, with a voiceover and a caption that says what it does.
+- [**One-minute vertical video** (1080x1920)](docs/vertical.mp4): why you'd use it, how to install it, and what it can do. Made for phones and social posts.
+- [**Short demo** (40 s, silent, 1920x1080)](docs/demo.mp4): the key features only.
 
-Both are silent, 1920x1080, and recorded in demo mode (`--demo`), so every project, person and number in them is made up.
+All three are recorded in demo mode (`--demo`), so every project, person and number in them is made up. The voiceover and background music were generated with ElevenLabs.
 
 ## Quick start
 
