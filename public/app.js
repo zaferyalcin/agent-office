@@ -11,7 +11,7 @@
   const S = {
     data: null, lastOk: 0, error: false, paused: false, view: 'office',
     hours: +(localStorage.getItem('ao.hours') || 24), showDone: localStorage.getItem('ao.done') === '1',
-    q: '', tool: 'all', openRooms: new Set(), openRows: new Set(), openKids: new Set(),
+    q: '', tool: 'all', openRooms: new Set(), openRows: new Set(), openKids: new Set(), roomDetails: new Set(),
     closedRooms: new Set(JSON.parse(localStorage.getItem('ao.closed') || '[]')), sel: null, trace: null, traceFor: null, tab: 'activity',
     lang: (window.LANGS.some((l) => l.id === localStorage.getItem('ao.lang')) && localStorage.getItem('ao.lang')) || 'en',
     topo: localStorage.getItem('ao.topo') !== '0',
@@ -161,8 +161,10 @@
     for (const r of rooms) {
       const open = S.showDone || S.openRooms.has(r.w.id) || !!S.q;
       const closed = S.closedRooms.has(r.w.id) && !S.q;
+      const detOpen = !closed && S.roomDetails.has(r.w.id);
       const work = r.own.filter((s) => s.state === 'working').length, stall = r.own.filter((s) => s.state === 'stalled').length;
       const branches = [...new Set(r.own.map((s) => s.branch).filter((b) => b && b !== 'HEAD'))];
+      const hasDetails = !!(r.w.path || branches.length);
       let rows = '';
       const add = (s, depth) => {
         const list = (kids.get(s.id) || []).sort(sortFn);
@@ -171,23 +173,37 @@
         if (kOpen) for (const k of list) add(k, depth + 1);
       };
       if (!closed) { for (const s of r.active) add(s, 0); if (open) for (const s of r.done) add(s, 0); }
-      const counts = [work ? '<span class="w">' + esc(t('room.working', { n: work })) + '</span>' : '', stall ? '<span class="s">' + esc(t('room.stalled', { n: stall })) + '</span>' : '',
-        r.own.length === 1 ? t('room.agent') : t('room.agents', { n: r.own.length })].filter(Boolean).join('&ensp;');
-      html += '<section class="room' + (closed ? ' closed' : '') + (stall ? ' alarm' : '') + '" data-room="' + esc(r.w.id) + '"><header class="room-head mqs" role="button" tabindex="0" data-toggle-room="' + esc(r.w.id) + '" aria-expanded="' + !closed + '" title="' + esc(t(closed ? 'room.expand' : 'room.collapse')) + '"><h3>' + CHEV + esc(r.w.id === '~' ? t('room.unknown') : r.w.name) + '</h3>' +
-        '<div class="room-count">' + counts + '</div>' +
-        (r.w.path ? '<div class="room-path" title="' + esc(r.w.path) + '">' + mq(esc(r.w.path)) + '</div><div></div>' : '') +
-        (branches.length ? '<div class="branches">' + branches.slice(0, 8).map((b) => '<span class="branch">' + esc(b) + '</span>').join('') + '</div>' : '') +
-        '</header>' + (rows ? '<div class="rows" role="list">' + rows + '</div>' : '') +
-        (!closed && r.done.length && !S.showDone && !S.q ? '<button class="room-more" data-more="' + esc(r.w.id) + '">' + esc(open ? t('room.less') : t('room.more', { n: r.done.length })) + '</button>' : '') +
+      const counts = [
+        work ? '<span class="w">' + esc(t('room.working', { n: work })) + '</span>' : '',
+        stall ? '<span class="s">' + esc(t('room.stalled', { n: stall })) + '</span>' : '',
+        '<span>' + esc(r.own.length === 1 ? t('room.agent') : t('room.agents', { n: r.own.length })) + '</span>',
+      ].filter(Boolean).join('<span class="sep" aria-hidden="true">·</span>');
+      const tip = [r.w.path || '', branches.length ? t('room.branches') + ': ' + branches.join(', ') : ''].filter(Boolean).join('\n');
+      const detBtn = !closed && hasDetails
+        ? '<button class="room-det-btn" type="button" data-room-details="' + esc(r.w.id) + '" aria-expanded="' + detOpen + '">' + esc(t(detOpen ? 'room.hideDetails' : 'room.details')) + '</button>'
+        : '';
+      const detPanel = detOpen && hasDetails
+        ? '<div class="room-details mqs">' +
+          (r.w.path ? '<div class="room-path" title="' + esc(r.w.path) + '">' + mq(esc(r.w.path)) + '</div>' : '') +
+          (branches.length ? '<div class="branches" aria-label="' + esc(t('room.branches')) + '">' + branches.slice(0, 8).map((b) => '<span class="branch">' + esc(b) + '</span>').join('') + '</div>' : '') +
+          '</div>'
+        : '';
+      html += '<section class="room' + (closed ? ' closed' : '') + (stall ? ' alarm' : '') + '" data-room="' + esc(r.w.id) + '">' +
+        '<header class="room-head">' +
+          '<div class="room-info" data-toggle-room="' + esc(r.w.id) + '" title="' + esc(tip || t(closed ? 'room.expand' : 'room.collapse')) + '">' +
+            '<h3><button class="room-toggle" type="button" data-toggle-room="' + esc(r.w.id) + '" aria-expanded="' + !closed + '">' + esc(r.w.id === '~' ? t('room.unknown') : r.w.name) + '</button></h3>' +
+            '<div class="room-meta">' + counts + '</div>' +
+          '</div>' +
+          '<div class="room-acts">' + detBtn +
+            '<button class="room-chev-btn" type="button" data-toggle-room="' + esc(r.w.id) + '" aria-hidden="true" tabindex="-1" title="' + esc(t(closed ? 'room.expand' : 'room.collapse')) + '">' + CHEV + '</button>' +
+          '</div>' +
+        '</header>' +
+        detPanel +
+        (rows ? '<div class="rows" role="list">' + rows + '</div>' : '') +
+        (!closed && r.done.length && !S.showDone && !S.q ? '<button class="room-more" type="button" data-more="' + esc(r.w.id) + '">' + esc(open ? t('room.less') : t('room.more', { n: r.done.length })) + '</button>' : '') +
         '</section>';
     }
-    setHTML($('rooms'), colsHead() + html);
-  }
-  // column headers above the agent rows; the classes let narrow layouts hide the same columns as the rows
-  function colsHead() {
-    const c = (cls, key, tipKey) => '<span' + (cls ? ' class="' + cls + '"' : '') + (tipKey ? ' title="' + esc(t(tipKey)) + '"' : '') + '>' + esc(t(key)) + '</span>';
-    return '<div class="cols-head"><span></span>' + c('', 'col.agent') + c('c-tool', 'col.tool') + c('c-user', 'insp.user') +
-      c('c-beat', 'col.beat', 'col.beat.tip') + c('r', 'col.running', 'col.running.tip') + c('r c-tok', 'insp.tokens', 'col.tokens.tip') + '</div>';
+    setHTML($('rooms'), html);
   }
   // ---------------------------------------------------------------- topology: one band per workspace, nodes with tool avatars
   const NW = 184, NH = 60, HG = 16, VG = 44, PAD = 14, HEAD = 30;
@@ -344,11 +360,45 @@
   const mq = (html) => '<span class="mq">' + html + '</span>';
   function subsPill(list, open) {
     if (!list.length) return '';
-    const work = list.filter((k) => k.state === 'working').length, bad = list.filter((k) => k.state === 'stalled' || k.state === 'failed').length;
-    return '<button class="subs' + (open ? ' open' : '') + (bad ? ' bad' : work ? ' live' : '') + '" data-kids="' + esc(list[0].parent) + '" aria-expanded="' + open + '">' + CHEV +
-      esc(list.length === 1 ? t('row.sub') : t('row.subs', { n: list.length })) + (bad ? '<i class="bad"></i>' : work ? '<i class="ok"></i>' : '') + '</button>';
+    const bad = list.some((k) => k.state === 'stalled' || k.state === 'failed');
+    const label = list.length === 1 ? t('row.subPlus') : t('row.subsPlus', { n: list.length });
+    return '<button class="subs' + (open ? ' open' : '') + (bad ? ' bad' : '') + '" type="button" data-kids="' + esc(list[0].parent) + '" aria-expanded="' + open + '">' +
+      esc(label) + '</button>';
   }
   function sameStart(a, b) { const x = String(a || '').replace(/[.…]+$/, '').trim().toLowerCase(); return !!x && String(b || '').trim().toLowerCase().startsWith(x); }
+  function detailCell(labelKey, valHtml, title, cls) {
+    return '<div class="detail-item"><dt>' + esc(t(labelKey)) + '</dt><dd' +
+      (cls ? ' class="' + cls + '"' : '') + (title ? ' title="' + esc(title) + '"' : '') + '>' + valHtml + '</dd></div>';
+  }
+  function rowDetails(s, stateTxt) {
+    const beat = s.activity || [];
+    const max = Math.max(1, ...beat);
+    const ticks = beat.map((v) => '<i' + (v ? ' class="on" style="height:' + (3 + Math.round((v / max) * 15)) + 'px"' : '') + '></i>').join('');
+    const tokSum = (x) => (x ? x.in + x.cache + x.out : 0);
+    const treeTok = tokSum(s.tokens_tree), ownTok = tokSum(s.tokens);
+    const tokVal = num(treeTok || ownTok);
+    const tokTip = s.children && s.children.length && ownTok !== treeTok
+      ? t('insp.tokens') + ': ' + num(ownTok) + ' · ' + t('insp.tokensTree') + ': ' + num(treeTok)
+      : t('col.tokens.tip');
+    const toolText = s.tool ? s.tool + (s.client && s.client !== 'cli' ? ' (' + s.client + ')' : '') : '';
+    const mName = modelName(s.model);
+    const branch = s.branch && s.branch !== 'HEAD' ? s.branch : '';
+    const grid = '<dl class="details-grid">' +
+      detailCell('insp.tool', toolText ? mq(esc(toolText)) : '–', toolText, toolText ? '' : 'muted') +
+      detailCell('insp.model', mName ? mq(esc(mName)) : '–', s.model || '', mName ? vClass(s.vendor) : 'muted') +
+      detailCell('insp.user', s.user ? mq(esc(s.user)) : '–', s.account || s.user || '', s.user ? '' : 'muted') +
+      detailCell('insp.branch', branch ? mq(esc(branch)) : '–', branch, branch ? '' : 'muted') +
+      detailCell('insp.folder', s.cwd ? mq(esc(s.cwd)) : '–', s.cwd || '', s.cwd ? '' : 'muted') +
+      detailCell('insp.started', s.started ? esc(fullTime(s.started)) : '–', s.last ? t('insp.last') + ': ' + ago(s.last) : '', s.started ? '' : 'muted') +
+      detailCell('insp.tokens', esc(tokVal), tokTip, '') +
+      detailCell('col.beat', beat.length ? '<div class="beat ' + vClass(s.vendor) + '" title="' + esc(t('usage.beat')) + '">' + ticks + '</div>' : '–', beat.length ? t('usage.beat') : '', beat.length ? 'detail-beat' : 'muted') +
+      '</dl>';
+    return '<div class="more">' +
+      (s.state_why ? '<div class="why ' + esc(s.state) + '">' + esc(stateTxt) + '</div>' : '') +
+      (s.task ? '<div class="more-text"><span class="more-lbl">' + esc(t('row.task')) + '</span><div class="task">' + esc(s.task) + '</div></div>' : '') +
+      (s.last_action && s.last_action !== s.task ? '<div class="more-text"><span class="more-lbl">' + esc(t('row.lastAction')) + '</span><div class="act">' + esc(s.last_action) + '</div></div>' : '') +
+      grid + '</div>';
+  }
   function row(s, depth, list, kOpen) {
     list = list || [];
     const exp = S.openRows.has(s.id);
@@ -356,25 +406,32 @@
     const title = s.label || (isSession ? (s.task || s.tool) : s.name);
     const second = isSession ? (s.label && s.label !== s.task ? s.task : s.last_action) : s.task;
     const third = isSession && s.label && s.label !== s.task ? s.last_action : (isSession ? '' : s.last_action);
-    const beat = s.activity || [];
-    const max = Math.max(1, ...beat);
-    const ticks = beat.map((v) => '<i' + (v ? ' class="on" style="height:' + (3 + Math.round((v / max) * 17)) + 'px"' : '') + '></i>').join('');
+    const nowLine = (!sameStart(title, second) && second) || (!sameStart(title, third) && third) || '';
     const running = (s.state === 'done' || s.state === 'failed' ? s.last : now()) - (s.started || s.last);
+    const quietDur = dur(Math.max(0, now() - (s.last || s.started || now())));
     const stateTxt = t('state.' + s.state) + (s.state_why ? ': ' + s.state_why : '');
-    const meta = [s.branch && s.branch !== 'HEAD' ? t('insp.branch') + ': ' + s.branch : '', s.cwd ? t('insp.folder') + ': ' + s.cwd : '', s.started ? t('insp.started') + ': ' + fullTime(s.started) : ''].filter(Boolean);
+    const alertState = s.state === 'stalled' || s.state === 'failed';
+    const why = s.state_why ? String(s.state_why).trim() : '';
+    const whyHasQuiet = /\b(quiet|silent|no activity|inactive)\b/i.test(why);
+    const quietRight = s.state === 'stalled' && !whyHasQuiet;
+    const subText = alertState && why ? why : nowLine;
+    const subCls = alertState && why ? ' ' + esc(s.state) : '';
+    const mName = modelName(s.model);
+    const timeText = quietRight ? t('row.quietFor', { d: quietDur }) : dur(running);
+    const timeTip = quietRight ? (s.started ? t('insp.started') + ': ' + fullTime(s.started) : '') : (ago(s.last) || t('col.running.tip'));
     return '<div class="agent mqs ' + esc(s.state) + (depth ? ' child' : '') + (exp ? ' open' : '') + '" role="listitem" tabindex="0" aria-expanded="' + exp + '" data-id="' + esc(s.id) + '" aria-selected="' + (S.sel === s.id) + '"' + (depth ? ' style="--depth:' + depth + '"' : '') + '>' +
-      '<span class="dot ' + esc(s.state) + '" title="' + esc(stateTxt) + '"><span class="sr">' + esc(stateTxt) + '</span></span>' +
-      '<div class="who"><div class="line">' + CHEV + '<b>' + mq(esc(title)) + '</b>' + (!isSession && s.role && s.role !== s.task ? '<span class="role">' + esc(s.role) + '</span>' : '') +
-      (!exp && second && !sameStart(title, second) ? '<span class="peek">' + mq(esc(second)) + '</span>' : '') + subsPill(list, kOpen) + '</div>' +
+      '<span class="mark ' + esc(s.state) + '" title="' + esc(stateTxt) + '"><span class="sr">' + esc(stateTxt) + '</span></span>' +
+      '<div class="who"><div class="agent-head"><b class="agent-name">' + mq(esc(title)) + '</b>' +
+      (!isSession && s.role && s.role !== s.task ? '<span class="role">' + esc(s.role) + '</span>' : '') +
+      (alertState ? '<span class="state-tag ' + esc(s.state) + '">' + esc(t('state.' + s.state)) + '</span>' : '') +
+      subsPill(list, kOpen) + '</div>' +
+      (!exp && subText ? '<div class="agent-now' + subCls + '">' + mq(esc(subText)) + '</div>' : '') +
       '</div>' +
-      '<div class="tm"><div class="tool">' + mq(esc(s.tool) + (s.client && s.client !== 'cli' ? ' <span style="color:var(--ink-3)">' + esc(s.client) + '</span>' : '')) + '</div>' +
-      '<div class="model ' + vClass(s.vendor) + '">' + mq(esc(modelName(s.model) || '–')) + '</div></div>' +
-      '<div class="person"' + (s.account ? ' title="' + esc(s.account) + '"' : '') + '>' + mq(esc(s.user || '–')) + '</div>' +
-      '<div class="beat ' + vClass(s.vendor) + '" title="' + esc(t('usage.beat')) + '">' + ticks + '</div>' +
-      '<div class="num">' + esc(dur(running)) + '<small>' + esc(ago(s.last)) + '</small></div>' +
-      '<div class="num tok">' + esc(num(s.tokens_tree ? s.tokens_tree.in + s.tokens_tree.cache + s.tokens_tree.out : 0)) + '<small>' + esc(t('row.tokens')) + '</small></div>' +
-      (exp ? '<div class="more">' + (s.state_why ? '<div class="why ' + esc(s.state) + '">' + esc(stateTxt) + '</div>' : '') + (second ? '<div class="task">' + esc(second) + '</div>' : '') + (third ? '<div class="act">' + esc(third) + '</div>' : '') +
-        (meta.length ? '<div class="meta">' + meta.map((m) => '<span>' + esc(m) + '</span>').join('') + '</div>' : '') + '</div>' : '') +
+      '<div class="agent-facts">' +
+      (mName ? '<span class="fact-model ' + vClass(s.vendor) + '" title="' + esc(s.model) + '">' + mq(esc(mName)) + '</span>' : '') +
+      '<span class="fact-time' + (quietRight ? ' stalled' : '') + '" title="' + esc(timeTip) + '">' + esc(timeText) + '</span>' +
+      '</div>' +
+      (exp ? rowDetails(s, stateTxt) : '') +
       '</div>';
   }
 
@@ -634,6 +691,8 @@
     if (e.target.closest('[data-clear]')) { S.q = ''; $('q').value = ''; S.tool = 'all'; renderChips(); renderRooms(); return; }
     const more = e.target.closest('[data-more]');
     if (more) { toggleSet(S.openRooms, more.dataset.more); renderRooms(); return; }
+    const det = e.target.closest('[data-room-details]');
+    if (det) { toggleSet(S.roomDetails, det.dataset.roomDetails); renderRooms(); return; }
     const k = e.target.closest('[data-kids]');
     if (k) { toggleSet(S.openKids, k.dataset.kids); renderRooms(); renderTopo(); return; }
     const rh = e.target.closest('[data-toggle-room]');
