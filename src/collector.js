@@ -4,11 +4,11 @@ const { MIN, HOUR, DAY, vendorOf } = require('./util');
 const { deriveState, liftParents } = require('./state');
 const { resolveWorkspace } = require('./workspace');
 
-const PROVIDERS = {
-  'claude-code': require('./providers/claude-code'),
-  antigravity: require('./providers/antigravity'),
-  codex: require('./providers/codex'),
-  'gemini-cli': require('./providers/gemini-cli'),
+const PROVIDER_LOADERS = {
+  'claude-code': () => require('./providers/claude-code'),
+  antigravity: () => require('./providers/antigravity'),
+  codex: () => require('./providers/codex'),
+  'gemini-cli': () => require('./providers/gemini-cli'),
 };
 const VENDOR_LABEL = { anthropic: 'Claude', openai: 'GPT', google: 'Gemini', xai: 'Grok', mistral: 'Mistral', deepseek: 'DeepSeek', qwen: 'Qwen', meta: 'Llama', other: 'Other models' };
 const USAGE_WINDOW = 8 * DAY;
@@ -16,22 +16,43 @@ const USAGE_WINDOW = 8 * DAY;
 class Collector {
   constructor(cfg) {
     this.cfg = cfg || {};
-    const pc = this.cfg.providers || {};
+    this.demo = !!this.cfg.demo;
     this.providers = [];
-    for (const id of Object.keys(PROVIDERS)) {
-      const c = pc[id] || {};
-      if (c.enabled === false) continue;
-      this.providers.push(new PROVIDERS[id](c));
+    if (this.demo) {
+      const DemoProvider = require('./providers/demo');
+      this.providers.push(new DemoProvider(this.cfg));
+    } else {
+      const pc = this.cfg.providers || {};
+      for (const id of Object.keys(PROVIDER_LOADERS)) {
+        const c = pc[id] || {};
+        if (c.enabled === false) continue;
+        const Provider = PROVIDER_LOADERS[id]();
+        this.providers.push(new Provider(c));
+      }
     }
     this.cache = null; this.cacheTs = 0; this.busy = false;
     this.byId = new Map();
   }
 
-  collect() {
-    const now = Date.now();
-    if (this.cache && now - this.cacheTs < 1500) return this.cache;
+  collect(nowOpt) {
+    const now = typeof nowOpt === 'number' ? nowOpt : Date.now();
+    if (nowOpt === undefined && this.cache && now - this.cacheTs < 1500) return this.cache;
     const sessions = [], provInfo = [], quotas = [];
     for (const p of this.providers) {
+      if (p.providersInfo) {
+        try {
+          if (p.available()) {
+            const list = p.scan(now, USAGE_WINDOW);
+            sessions.push(...list);
+            quotas.push(...(p.quotas(now) || []));
+            provInfo.push(...p.providersInfo(list));
+          }
+        } catch (e) {
+          provInfo.push({ id: p.id, label: p.label, available: false, sessions: 0, error: String((e && e.message) || e) });
+          console.error('[' + p.id + ']', e);
+        }
+        continue;
+      }
       const info = { id: p.id, label: p.label, available: false, sessions: 0, error: null };
       try {
         info.available = p.available();
@@ -54,14 +75,14 @@ class Collector {
     for (const s of sessions) if (!s.state) deriveState(s, now);
     liftParents(byId);
     // workspace: a child without its own folder sits with its parent
-    for (const s of sessions) if (s.cwd) s.ws = resolveWorkspace(s.cwd);
+    for (const s of sessions) if (!s.ws && s.cwd) s.ws = resolveWorkspace(s.cwd);
     for (const s of sessions) {
       if (s.ws) continue;
       let p = s.parent && byId.get(s.parent);
       for (let k = 0; p && !p.ws && k < 20; k++) p = p.parent && byId.get(p.parent);
       s.ws = p && p.ws ? p.ws : null;
     }
-    mergeLooseFolders(sessions);
+    if (!this.demo) mergeLooseFolders(sessions);
     const usage = this.usage(sessions, now);
     // per-session extras computed from token samples, then drop the samples from the payload
     const rateFrom = now - 5 * MIN, actFrom = now - 30 * MIN;
@@ -75,7 +96,7 @@ class Collector {
       }
       s.activity = act; s.rate_per_min = Math.round(rate / 5);
       s.vendor = vendorOf(s.model);
-      s.label = labelFor(s);
+      if (!s.label) s.label = labelFor(s);
       s.workspace = s.ws ? s.ws.id : '';
       if (!s.branch && s.ws && s.cwd) s.branch = s.ws.branch || '';
       if (s.ws && s.cwd && s.ws.top && s.ws.top !== s.ws.path) s.worktree = s.ws.top;
@@ -105,6 +126,7 @@ class Collector {
         sessions: out.length,
       },
     };
+    if (this.demo) state.demo = true;
     this.byId = byId;
     this.cache = state; this.cacheTs = now;
     return state;
@@ -159,10 +181,14 @@ class Collector {
   }
 
   find(id) {
-    for (const p of this.providers) if (id.startsWith(prefixOf(p.id))) return p;
+    for (const p of this.providers) if ((p.handles && p.handles(id)) || id.startsWith(prefixOf(p.id))) return p;
     return null;
   }
-  trace(id, limit) { this.collect(); const p = this.find(id); return p && p.available() && p.trace ? p.trace(id, limit) : null; }
+  trace(id, limit, nowOpt) {
+    this.collect(nowOpt);
+    const p = this.find(id);
+    return p && p.available() && p.trace ? p.trace(id, limit, typeof nowOpt === 'number' ? nowOpt : undefined) : null;
+  }
   expand(id, i) { const p = this.find(id); return p && p.available() && p.expand ? p.expand(id, i) : null; }
 }
 // A short name that says what the agent works on, instead of the tool's generic name.

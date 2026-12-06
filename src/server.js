@@ -46,9 +46,16 @@ function pickPort(...vals) {
   return 4777;
 }
 
+function isDemoEnv() {
+  const v = String(process.env.AO_DEMO || '').trim().toLowerCase();
+  return v === '1' || v === 'true' || v === 'yes';
+}
+
 function serve(opts) {
   opts = opts || {};
-  const cfg = loadConfig(opts.config);
+  const demoOpt = !!(opts.demo || isDemoEnv());
+  const cfg = demoOpt && opts.config === undefined ? { demo: true } : loadConfig(opts.config);
+  if (demoOpt) cfg.demo = true;
   const host = opts.host || cfg.host || '127.0.0.1';
   const reqPort = pickPort(opts.port, process.env.AO_PORT, cfg.port);
   const col = new Collector(cfg);
@@ -118,4 +125,4 @@ function openBrowser(url) {
   try { spawn(cmd[0], cmd[1], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); } catch (e) { /* ignore */ }
 }
 
-module.exports = { serve, loadConfig };
+module.exports = { serve, loadConfig, isDemoEnv };
