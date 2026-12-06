@@ -14,11 +14,15 @@ class Antigravity {
   constructor(cfg) {
     cfg = cfg || {};
     this.id = 'antigravity'; this.label = 'Antigravity';
+    const base = core.defaultConfig();
+    const out = cfg.runs !== undefined ? (cfg.runs || '')
+      : process.env.AO_AGY_RUNS !== undefined ? process.env.AO_AGY_RUNS
+      : base.out;
     this.col = new core.Collector({
-      ...core.CFG,
-      brain: cfg.brain || core.CFG.brain,
-      out: cfg.runs || process.env.AO_AGY_RUNS || core.CFG.out,
-      noUsage: cfg.quota === false || core.CFG.noUsage,
+      ...base,
+      brain: cfg.brain || base.brain,
+      out,
+      noUsage: cfg.quota === false || base.noUsage,
     });
     this.samples = new Map(); // conversation id -> { version, samples }
     this.dirs = new Map();    // conversation id -> { version, dir }
@@ -100,13 +104,17 @@ class Antigravity {
     }));
   }
   trace(id, limit) {
+    if (!this.available()) return null;
     const r = this.col.trace(id.replace(/^ag:/, ''), limit);
     if (!r) return null;
     for (const row of r.rows) if (row.child) row.child = 'ag:' + row.child;
     for (const m of r.messages) if (m.peer) m.peer = 'ag:' + m.peer;
     return r;
   }
-  expand(id, i) { return this.col.expand(id.replace(/^ag:/, ''), i); }
+  expand(id, i) {
+    if (!this.available()) return null;
+    return this.col.expand(id.replace(/^ag:/, ''), i);
+  }
 }
 
 function lastAction(tr) {

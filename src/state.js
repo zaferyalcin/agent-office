@@ -11,7 +11,7 @@
 //   runner: optional state reported by an external job runner ('done' | 'failed' | 'stalled' | 'running')
 const { SEC, MIN } = require('./util');
 
-const ABANDONED_AFTER = (Number(process.env.AO_ABANDON_MIN) || 90) * MIN;
+const abandonedAfter = () => (Number(process.env.AO_ABANDON_MIN) || 90) * MIN;
 
 function deriveState(s, now) {
   const age = now - (s.last || s.started || 0);
@@ -30,7 +30,7 @@ function deriveState(s, now) {
   else if (age <= MIN) state = 'working';
   else if (end === 'tool' && age < 30 * MIN) { state = 'working'; why = 'tool call in progress'; }
   else if (age <= 10 * MIN) { state = 'idle'; why = 'quiet for ' + Math.round(age / SEC) + ' s'; }
-  else if (age <= ABANDONED_AFTER) { state = 'stalled'; why = 'quiet for ' + Math.round(age / MIN) + ' min'; }
+  else if (age <= abandonedAfter()) { state = 'stalled'; why = 'quiet for ' + Math.round(age / MIN) + ' min'; }
   else if (s.interactive) { state = 'done'; why = 'inactive'; }
   else { state = 'failed'; why = 'abandoned without a final answer'; }
   s.state = state; s.state_why = why;

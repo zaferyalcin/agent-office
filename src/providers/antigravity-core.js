@@ -7,17 +7,25 @@ const http = require('http');
 const os = require('os');
 const { exec } = require('child_process');
 
+function defaultConfig() {
+  return {
+    brain: process.env.AGY_BRAIN || path.join(os.homedir(), '.gemini', 'antigravity-cli', 'brain'),
+    out: process.env.AGY_OUT || '',
+    usageCmd: process.env.AGY_USAGE_CMD || 'agy usage',
+    noUsage: !!process.env.AGY_NO_USAGE,
+  };
+}
 const CFG = {
-  brain: process.env.AGY_BRAIN || path.join(os.homedir(), '.gemini', 'antigravity-cli', 'brain'),
-  out: process.env.AGY_OUT || '',
-  usageCmd: process.env.AGY_USAGE_CMD || 'agy usage',
-  noUsage: !!process.env.AGY_NO_USAGE,
+  get brain() { return defaultConfig().brain; },
+  get out() { return defaultConfig().out; },
+  get usageCmd() { return defaultConfig().usageCmd; },
+  get noUsage() { return defaultConfig().noUsage; },
 };
 const SEC = 1e3, MIN = 60e3, HOUR = 3600e3;
 const TAIL_FIRST = 5 * 1024 * 1024;   // files bigger than this: first read only the tail
 const HEAD_BYTES = 256 * 1024;        // ...plus this much of the head (first prompt)
 // unfinished and silent this long: no longer "stalled" (no alert), reported as failed / abandoned
-const ABANDONED_AFTER = (Number(process.env.AGY_ABANDON_MIN) || 90) * 60e3;
+const abandonedAfter = () => (Number(process.env.AGY_ABANDON_MIN) || 90) * 60e3;
 const BUILTIN_TYPES = new Set(['self', 'research', 'image-generator']);
 const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 
@@ -264,7 +272,13 @@ function summarize(tr) {
 // ---------------------------------------------------------------- collector
 class Collector {
   constructor(cfg) {
-    this.cfg = cfg;
+    const base = defaultConfig();
+    this.cfg = { ...base };
+    if (cfg) {
+      for (const k of Object.keys(cfg)) {
+        if (cfg[k] !== undefined) this.cfg[k] = cfg[k];
+      }
+    }
     this.transcripts = new Map();   // id -> Transcript
     this.summaries = new Map();     // id -> {version, sum}
     this.subMeta = new Map();       // childId -> {parent, typeName, role, state, spawnStepIndex}
@@ -366,9 +380,9 @@ class Collector {
   collect(force) {
     const now = Date.now();
     if (!force && this.cache && now - this.cacheTs < 1000) return this.cache;
-    this.refreshQuota();
     const brainOk = this.scanBrain();
     const runs = this.scanRuns();
+    if (brainOk) this.refreshQuota();
     const agents = this.build(runs || [], now);
     const state = {
       now, version: 2,
@@ -602,7 +616,7 @@ function deriveState(n, nodes, now) {
   else if (age <= MIN) state = 'working';
   else if (last && last.st === 'RUNNING' && age < 30 * MIN) { state = 'working'; why = 'tool call in progress'; }
   else if (age <= 10 * MIN) { state = 'idle'; why = 'no step for ' + Math.round(age / SEC) + ' s'; }
-  else if (age <= ABANDONED_AFTER) { state = 'stalled'; why = 'no step for ' + Math.round(age / MIN) + ' min'; }
+  else if (age <= abandonedAfter()) { state = 'stalled'; why = 'no step for ' + Math.round(age / MIN) + ' min'; }
   else { state = 'failed'; why = 'abandoned: no final answer'; }
   // an orchestrator that answered but still has live children is waiting on them
   if (state === 'done' && why === 'final answer' && n.children.length) {
@@ -726,4 +740,4 @@ function aggregate(agents, col, now) {
   };
 }
 
-module.exports = { CFG, Collector, Transcript, compactStep, summarize, parseUsage, buildRows, taskTitle };
+module.exports = { CFG, defaultConfig, Collector, Transcript, compactStep, summarize, parseUsage, buildRows, taskTitle };

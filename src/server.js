@@ -14,28 +14,52 @@ const MIME = {
 };
 
 function loadConfig(file) {
-  const candidates = file ? [file] : [
+  if (file !== undefined && file !== null) {
+    if (!file) throw new Error('Config file path is empty');
+    if (!statOrNull(file)) throw new Error('Config file not found: ' + file);
+    const t = readText(file);
+    if (t == null) throw new Error('Could not read ' + file);
+    const j = tryJSON(t);
+    if (!j || typeof j !== 'object' || Array.isArray(j)) throw new Error('Could not parse ' + file);
+    j._file = file;
+    return j;
+  }
+  const candidates = [
     path.join(process.cwd(), 'agent-office.config.json'),
     path.join(os.homedir(), '.config', 'agent-office', 'config.json'),
-    path.join(__dirname, '..', 'agent-office.config.json'),
   ];
   for (const f of candidates) {
     const t = readText(f);
     if (t == null) continue;
     const j = tryJSON(t);
-    if (!j) throw new Error('Could not parse ' + f);
+    if (!j || typeof j !== 'object' || Array.isArray(j)) throw new Error('Could not parse ' + f);
     j._file = f;
     return j;
   }
   return {};
 }
 
+function pickPort(...vals) {
+  for (const v of vals) {
+    if (v !== undefined && v !== null && v !== '') return Number(v);
+  }
+  return 4777;
+}
+
 function serve(opts) {
+  opts = opts || {};
   const cfg = loadConfig(opts.config);
   const host = opts.host || cfg.host || '127.0.0.1';
-  const port = Number(opts.port || process.env.AO_PORT || cfg.port || 4777);
+  const reqPort = pickPort(opts.port, process.env.AO_PORT, cfg.port);
   const col = new Collector(cfg);
-  const okHosts = new Set([host + ':' + port, 'localhost:' + port, '127.0.0.1:' + port]);
+  const okHosts = new Set();
+  const setOkHosts = (p) => {
+    okHosts.clear();
+    okHosts.add(host + ':' + p);
+    okHosts.add('localhost:' + p);
+    okHosts.add('127.0.0.1:' + p);
+  };
+  if (reqPort > 0) setOkHosts(reqPort);
   const send = (res, code, body, type, cache) => {
     res.writeHead(code, { 'Content-Type': type || 'application/json; charset=utf-8', 'Cache-Control': cache || 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
     res.end(body);
@@ -72,11 +96,14 @@ function serve(opts) {
     }
   });
   srv.on('error', (e) => {
-    if (e.code === 'EADDRINUSE') console.error('Port ' + port + ' is busy. Agent Office may already be running at http://' + host + ':' + port + '/');
+    if (e.code === 'EADDRINUSE') console.error('Port ' + reqPort + ' is busy. Agent Office may already be running at http://' + host + ':' + reqPort + '/');
     else console.error(e);
     process.exit(1);
   });
-  srv.listen(port, host, () => {
+  srv.listen(reqPort, host, () => {
+    const addr = srv.address();
+    const port = addr && typeof addr === 'object' ? addr.port : reqPort;
+    setOkHosts(port);
     const avail = col.providers.filter((p) => p.available()).map((p) => p.label);
     console.log('Agent Office on http://' + host + ':' + port + '/');
     console.log('Found: ' + (avail.length ? avail.join(', ') : 'no agent logs yet') + (cfg._file ? '  (config: ' + cfg._file + ')' : ''));

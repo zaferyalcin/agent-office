@@ -162,8 +162,8 @@ class Collector {
     for (const p of this.providers) if (id.startsWith(prefixOf(p.id))) return p;
     return null;
   }
-  trace(id, limit) { this.collect(); const p = this.find(id); return p && p.trace ? p.trace(id, limit) : null; }
-  expand(id, i) { const p = this.find(id); return p && p.expand ? p.expand(id, i) : null; }
+  trace(id, limit) { this.collect(); const p = this.find(id); return p && p.available() && p.trace ? p.trace(id, limit) : null; }
+  expand(id, i) { const p = this.find(id); return p && p.available() && p.expand ? p.expand(id, i) : null; }
 }
 // A short name that says what the agent works on, instead of the tool's generic name.
 //   "Read C:\work\agy-out\characters-ual\TASK.md and carry it through"  ->  "characters-ual"

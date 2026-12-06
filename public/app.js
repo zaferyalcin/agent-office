@@ -117,9 +117,10 @@
   }
   function renderKpis() {
     const T = S.data.totals;
-    const k = (v, label, cls) => '<div class="kpi' + (cls ? ' ' + cls : '') + '"><b>' + esc(v) + '</b><span>' + esc(label) + '</span></div>';
-    setHTML($('kpis'), k(T.working, t('kpi.working')) + k(T.idle, t('kpi.idle')) + k(T.stalled.length, t('kpi.stalled'), T.stalled.length ? 'alert' : '') +
-      k(num(T.tokens_today), t('kpi.today')) + k(num(T.rate_per_min), t('kpi.rate')));
+    // short label under the number, the full explanation in the tooltip
+    const k = (v, key, cls) => '<div class="kpi' + (cls ? ' ' + cls : '') + '" title="' + esc(t(key + '.tip')) + '"><b>' + esc(v) + '</b><span>' + esc(t(key)) + '</span></div>';
+    setHTML($('kpis'), k(T.working, 'kpi.working') + k(T.idle, 'kpi.idle') + k(T.stalled.length, 'kpi.stalled', T.stalled.length ? 'alert' : '') +
+      k(num(T.tokens_today), 'kpi.today') + k(num(T.rate_per_min), 'kpi.rate'));
   }
   function renderChips() {
     const tools = S.data.providers.filter((p) => p.available && p.sessions);
@@ -136,8 +137,16 @@
     const notice = $('notice'); notice.hidden = !missing.length; notice.textContent = missing.join('  ');
     const sessions = D.sessions.filter(visible);
     const ids = new Set(sessions.map((s) => s.id));
-    if (!D.sessions.length) { setHTML($('rooms'), '<div class="empty"><b>' + esc(t('empty.title')) + '</b>' + esc(t('empty.body')) + '</div>'); return; }
-    if (!sessions.length) { setHTML($('rooms'), '<div class="empty">' + esc(t('empty.filtered')) + '</div>'); return; }
+    if (!D.sessions.length) {
+      setHTML($('rooms'), '<div class="empty"><b>' + esc(t('empty.title')) + '</b><p>' + esc(t('empty.body')) + '</p><p><button class="btn" data-help>' + esc(t('help.btn')) + '</button></p></div>');
+      return;
+    }
+    if (!sessions.length) {
+      const canClear = !!S.q || S.tool !== 'all';
+      setHTML($('rooms'), '<div class="empty"><b>' + esc(t('empty.filtered')) + '</b><p>' + esc(t('empty.filteredHint')) + '</p>' +
+        (canClear ? '<p><button class="btn" data-clear>' + esc(t('empty.clear')) + '</button></p>' : '') + '</div>');
+      return;
+    }
     const kids = new Map();
     for (const s of sessions) if (s.parent && ids.has(s.parent)) { if (!kids.has(s.parent)) kids.set(s.parent, []); kids.get(s.parent).push(s); }
     const treeActive = (s, d) => ACTIVE.has(s.state) || (d < 20 && (kids.get(s.id) || []).some((k) => treeActive(k, d + 1)));
@@ -164,15 +173,21 @@
       if (!closed) { for (const s of r.active) add(s, 0); if (open) for (const s of r.done) add(s, 0); }
       const counts = [work ? '<span class="w">' + esc(t('room.working', { n: work })) + '</span>' : '', stall ? '<span class="s">' + esc(t('room.stalled', { n: stall })) + '</span>' : '',
         r.own.length === 1 ? t('room.agent') : t('room.agents', { n: r.own.length })].filter(Boolean).join('&ensp;');
-      html += '<section class="room' + (closed ? ' closed' : '') + (stall ? ' alarm' : '') + '" data-room="' + esc(r.w.id) + '"><header class="room-head" role="button" tabindex="0" data-toggle-room="' + esc(r.w.id) + '" aria-expanded="' + !closed + '" title="' + esc(t(closed ? 'room.expand' : 'room.collapse')) + '"><h3>' + CHEV + esc(r.w.id === '~' ? t('room.unknown') : r.w.name) + '</h3>' +
+      html += '<section class="room' + (closed ? ' closed' : '') + (stall ? ' alarm' : '') + '" data-room="' + esc(r.w.id) + '"><header class="room-head mqs" role="button" tabindex="0" data-toggle-room="' + esc(r.w.id) + '" aria-expanded="' + !closed + '" title="' + esc(t(closed ? 'room.expand' : 'room.collapse')) + '"><h3>' + CHEV + esc(r.w.id === '~' ? t('room.unknown') : r.w.name) + '</h3>' +
         '<div class="room-count">' + counts + '</div>' +
-        (r.w.path ? '<div class="room-path" title="' + esc(r.w.path) + '">' + esc(r.w.path) + '</div><div></div>' : '') +
+        (r.w.path ? '<div class="room-path" title="' + esc(r.w.path) + '">' + mq(esc(r.w.path)) + '</div><div></div>' : '') +
         (branches.length ? '<div class="branches">' + branches.slice(0, 8).map((b) => '<span class="branch">' + esc(b) + '</span>').join('') + '</div>' : '') +
         '</header>' + (rows ? '<div class="rows" role="list">' + rows + '</div>' : '') +
         (!closed && r.done.length && !S.showDone && !S.q ? '<button class="room-more" data-more="' + esc(r.w.id) + '">' + esc(open ? t('room.less') : t('room.more', { n: r.done.length })) + '</button>' : '') +
         '</section>';
     }
-    setHTML($('rooms'), html);
+    setHTML($('rooms'), colsHead() + html);
+  }
+  // column headers above the agent rows; the classes let narrow layouts hide the same columns as the rows
+  function colsHead() {
+    const c = (cls, key, tipKey) => '<span' + (cls ? ' class="' + cls + '"' : '') + (tipKey ? ' title="' + esc(t(tipKey)) + '"' : '') + '>' + esc(t(key)) + '</span>';
+    return '<div class="cols-head"><span></span>' + c('', 'col.agent') + c('c-tool', 'col.tool') + c('c-user', 'insp.user') +
+      c('c-beat', 'col.beat', 'col.beat.tip') + c('r', 'col.running', 'col.running.tip') + c('r c-tok', 'insp.tokens', 'col.tokens.tip') + '</div>';
   }
   // ---------------------------------------------------------------- topology: one band per workspace, nodes with tool avatars
   const NW = 184, NH = 60, HG = 16, VG = 44, PAD = 14, HEAD = 30;
@@ -287,24 +302,46 @@
       }
       for (const [id, p] of pos) {
         const s = byId(id);
-        const clip = (x, n) => (x.length > n ? x.slice(0, n - 1) + '…' : x);
-        const name = clip(s.label || s.name || '', 19), sub = clip(s.role || modelName(s.model) || s.tool, 24);
+        // names are trimmed to the card by fitSvgText() after render; the full text is in the node's <title>
+        const name = String(s.label || s.name || '').slice(0, 80), sub = String(s.role || modelName(s.model) || s.tool || '').slice(0, 80);
+        const alert = s.state === 'stalled' || s.state === 'failed';
+        const tip = name + (sub ? ' · ' + sub : '') + '\n' + t('state.' + s.state) + (s.state_why ? ': ' + s.state_why : '') + (s.task ? '\n' + String(s.task).slice(0, 300) : '');
         nodes += '<g class="node ' + esc(s.state) + (S.sel === id ? ' sel' : '') + '" data-id="' + esc(id) + '" tabindex="0" role="button" aria-label="' + esc((s.label || s.name) + ', ' + t('state.' + s.state)) + '">' +
+          '<title>' + esc(tip) + '</title>' +
           '<rect x="' + p.x + '" y="' + p.y + '" width="' + NW + '" height="' + NH + '" rx="12" class="card"/>' + avatar(s, p.x, p.y) +
-          '<text x="' + (p.x + 46) + '" y="' + (p.y + 24) + '" class="nname">' + esc(name) + '</text>' +
-          '<text x="' + (p.x + 46) + '" y="' + (p.y + 41) + '" class="nsub ' + vClass(s.vendor) + '">' + esc(sub) + '</text>' +
-          (s.state === 'stalled' || s.state === 'failed' ? '<g class="alert"><circle cx="' + (p.x + NW - 6) + '" cy="' + (p.y + 6) + '" r="9"/><text x="' + (p.x + NW - 6) + '" y="' + (p.y + 10.5) + '" text-anchor="middle">!</text></g>' : '') +
-          '<title>' + esc(t('state.' + s.state) + (s.state_why ? ': ' + s.state_why : '') + ' — ' + (s.task || '')) + '</title></g>';
+          '<text x="' + (p.x + 46) + '" y="' + (p.y + 24) + '" class="nname"><tspan data-fit="' + (NW - 46 - (alert ? 22 : 12)) + '" data-full="' + esc(name) + '">' + esc(name) + '</tspan></text>' +
+          '<text x="' + (p.x + 46) + '" y="' + (p.y + 41) + '" class="nsub ' + vClass(s.vendor) + '"><tspan data-fit="' + (NW - 46 - 12) + '" data-full="' + esc(sub) + '">' + esc(sub) + '</tspan></text>' +
+          (alert ? '<g class="alert"><circle cx="' + (p.x + NW - 6) + '" cy="' + (p.y + 6) + '" r="9"/><text x="' + (p.x + NW - 6) + '" y="' + (p.y + 10.5) + '" text-anchor="middle">!</text></g>' : '') +
+          '</g>';
       }
       html += '<svg class="band" viewBox="0 0 ' + W + ' ' + H + '" width="100%" height="' + H + '" role="group" aria-label="' + esc(w.name) + '">' +
         '<rect x="1" y="1" width="' + (W - 2) + '" height="' + (H - 2) + '" rx="14" class="bandbg"/>' +
         '<text x="' + PAD + '" y="20" class="bandname">' + esc(w.id === '~' ? t('room.unknown') : w.name) + '</text>' + edges + nodes + '</svg>';
     }
-    setHTML($('topo'), html || '<div class="hint" style="padding:6px 2px 4px">' + esc(t('topo.empty')) + '</div>');
+    if (setHTML($('topo'), html || '<div class="hint" style="padding:6px 2px 4px">' + esc(t('topo.empty')) + '</div>')) fitSvgText($('topo'));
   }
   function hashStr(s) { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return Math.abs(h); }
+  // Trim SVG names to the room left on their card, cutting at a clean point (no trailing space or punctuation
+  // before the ellipsis). Measured, so wide scripts (CJK) are trimmed correctly too. Skipped while hidden.
+  function fitSvgText(root) {
+    for (const ts of root.querySelectorAll('tspan[data-fit]')) {
+      const max = +ts.getAttribute('data-fit'), full = ts.getAttribute('data-full') || '';
+      if (ts.textContent !== full) ts.textContent = full;
+      const w = ts.getComputedTextLength();
+      if (!w || w <= max) continue;
+      const chars = Array.from(full);
+      let n = Math.max(1, Math.floor(chars.length * max / w));
+      for (;;) {
+        ts.textContent = chars.slice(0, n).join('').replace(/[\s.,;:·\-–—_\/\\|]+$/, '') + '…';
+        if (n <= 1 || ts.getComputedTextLength() <= max) break;
+        n--;
+      }
+    }
+  }
 
   const CHEV = '<svg class="chev" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M4 2.5 7.5 6 4 9.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  // wrap already-escaped single-line text so fitMarquees() can slide it when it overflows
+  const mq = (html) => '<span class="mq">' + html + '</span>';
   function subsPill(list, open) {
     if (!list.length) return '';
     const work = list.filter((k) => k.state === 'working').length, bad = list.filter((k) => k.state === 'stalled' || k.state === 'failed').length;
@@ -325,17 +362,17 @@
     const running = (s.state === 'done' || s.state === 'failed' ? s.last : now()) - (s.started || s.last);
     const stateTxt = t('state.' + s.state) + (s.state_why ? ': ' + s.state_why : '');
     const meta = [s.branch && s.branch !== 'HEAD' ? t('insp.branch') + ': ' + s.branch : '', s.cwd ? t('insp.folder') + ': ' + s.cwd : '', s.started ? t('insp.started') + ': ' + fullTime(s.started) : ''].filter(Boolean);
-    return '<div class="agent ' + esc(s.state) + (depth ? ' child' : '') + (exp ? ' open' : '') + '" role="listitem" tabindex="0" aria-expanded="' + exp + '" data-id="' + esc(s.id) + '" aria-selected="' + (S.sel === s.id) + '"' + (depth ? ' style="--depth:' + depth + '"' : '') + '>' +
+    return '<div class="agent mqs ' + esc(s.state) + (depth ? ' child' : '') + (exp ? ' open' : '') + '" role="listitem" tabindex="0" aria-expanded="' + exp + '" data-id="' + esc(s.id) + '" aria-selected="' + (S.sel === s.id) + '"' + (depth ? ' style="--depth:' + depth + '"' : '') + '>' +
       '<span class="dot ' + esc(s.state) + '" title="' + esc(stateTxt) + '"><span class="sr">' + esc(stateTxt) + '</span></span>' +
-      '<div class="who"><div class="line">' + CHEV + '<b>' + esc(title) + '</b>' + (!isSession && s.role && s.role !== s.task ? '<span class="role">' + esc(s.role) + '</span>' : '') +
-      (!exp && second && !sameStart(title, second) ? '<span class="peek">' + esc(second) + '</span>' : '') + subsPill(list, kOpen) + '</div>' +
+      '<div class="who"><div class="line">' + CHEV + '<b>' + mq(esc(title)) + '</b>' + (!isSession && s.role && s.role !== s.task ? '<span class="role">' + esc(s.role) + '</span>' : '') +
+      (!exp && second && !sameStart(title, second) ? '<span class="peek">' + mq(esc(second)) + '</span>' : '') + subsPill(list, kOpen) + '</div>' +
       '</div>' +
-      '<div class="tm"><div class="tool">' + esc(s.tool) + (s.client && s.client !== 'cli' ? ' <span style="color:var(--ink-3)">' + esc(s.client) + '</span>' : '') + '</div>' +
-      '<div class="model ' + vClass(s.vendor) + '">' + esc(modelName(s.model) || '–') + '</div></div>' +
-      '<div class="person" title="' + esc(s.account || '') + '">' + esc(s.user || '–') + '</div>' +
-      '<div class="beat ' + vClass(s.vendor) + '" title="' + esc(t('usage.spark')) + '">' + ticks + '</div>' +
+      '<div class="tm"><div class="tool">' + mq(esc(s.tool) + (s.client && s.client !== 'cli' ? ' <span style="color:var(--ink-3)">' + esc(s.client) + '</span>' : '')) + '</div>' +
+      '<div class="model ' + vClass(s.vendor) + '">' + mq(esc(modelName(s.model) || '–')) + '</div></div>' +
+      '<div class="person"' + (s.account ? ' title="' + esc(s.account) + '"' : '') + '>' + mq(esc(s.user || '–')) + '</div>' +
+      '<div class="beat ' + vClass(s.vendor) + '" title="' + esc(t('usage.beat')) + '">' + ticks + '</div>' +
       '<div class="num">' + esc(dur(running)) + '<small>' + esc(ago(s.last)) + '</small></div>' +
-      '<div class="num tok">' + esc(num(s.tokens_tree ? s.tokens_tree.in + s.tokens_tree.cache + s.tokens_tree.out : 0)) + '<small>token</small></div>' +
+      '<div class="num tok">' + esc(num(s.tokens_tree ? s.tokens_tree.in + s.tokens_tree.cache + s.tokens_tree.out : 0)) + '<small>' + esc(t('row.tokens')) + '</small></div>' +
       (exp ? '<div class="more">' + (s.state_why ? '<div class="why ' + esc(s.state) + '">' + esc(stateTxt) + '</div>' : '') + (second ? '<div class="task">' + esc(second) + '</div>' : '') + (third ? '<div class="act">' + esc(third) + '</div>' : '') +
         (meta.length ? '<div class="meta">' + meta.map((m) => '<span>' + esc(m) + '</span>').join('') + '</div>' : '') + '</div>' : '') +
       '</div>';
@@ -346,10 +383,11 @@
     if (S.sel && byId(S.sel)) return renderInspector();
     S.sel = null;
     const U = S.data.usage;
-    let h = '<section class="sect"><h2>' + esc(t('quota.title')) + '<small>' + esc(t('quota.sub')) + '</small></h2>';
-    h += S.data.quotas.length ? S.data.quotas.map(quotaCard).join('') : '<div class="card hint">' + esc(t('quota.none')) + '</div>';
-    h += '</section><section class="sect"><h2>' + esc(t('usage.title')) + '<small>' + esc(t('usage.sub')) + '</small></h2>';
-    h += U.vendors.length ? U.vendors.map(vendorCard).join('') : '<div class="card hint">' + esc(t('usage.none')) + '</div>';
+    const head = (key, subKey) => '<h2>' + esc(t(key)) + '</h2><p class="sect-sub">' + esc(t(subKey)) + '</p>';
+    let h = '<section class="sect">' + head('quota.title', 'quota.help');
+    h += S.data.quotas.length ? S.data.quotas.map(quotaCard).join('') : '<div class="card empty-card">' + esc(t('quota.none')) + '</div>';
+    h += '</section><section class="sect">' + head('usage.title', 'usage.help');
+    h += U.vendors.length ? U.vendors.map(vendorCard).join('') : '<div class="card empty-card">' + esc(t('usage.none')) + '</div>';
     h += '</section>';
     setHTML($('side'), h);
   }
@@ -357,7 +395,7 @@
     const order = { '5h': 0, day: 1, week: 2, other: 3 };
     const wins = [...q.windows].sort((a, b) => (order[a.window] - order[b.window]));
     const vnames = (q.vendors || []).map((v) => ({ anthropic: 'Claude', openai: 'GPT', google: 'Gemini' })[v] || v);
-    let h = '<div class="card quota"><h3>' + esc(q.tool + (q.label && q.label !== q.tool ? ': ' + q.label : '')) + '</h3><div class="src">' +
+    let h = '<div class="card quota mqs"><h3>' + mq(esc(q.tool + (q.label && q.label !== q.tool ? ': ' + q.label : ''))) + '</h3><div class="src">' +
       esc([q.shared && vnames.length > 1 ? t('quota.shared', { v: vnames.join(', ') }) : '', q.checked ? t('quota.checked', { s: dur(now() - q.checked) }) : ''].filter(Boolean).join('. ')) + '</div>';
     let needOptin = false;
     for (const w of wins) {
@@ -384,10 +422,10 @@
     const spark = V.series.map((v) => '<i style="height:' + (v ? Math.max(2, Math.round((v / max) * 34)) : 1) + 'px;' + (v ? '' : 'opacity:.25') + '"></i>').join('');
     let rows = '<div class="h">' + esc(t('usage.model')) + '</div><div class="h r">' + esc(t('usage.h5')) + '</div><div class="h r">' + esc(t('usage.today')) + '</div>';
     for (const M of V.models.slice(0, 12)) {
-      rows += '<div class="m" title="' + esc(M.model) + '"><b>' + esc(modelName(M.model)) + '</b><span>' + esc(t('usage.via', { t: M.tools.join(', ') })) + '</span></div>' +
+      rows += '<div class="m mqs" title="' + esc(M.model) + '"><b>' + mq(esc(modelName(M.model))) + '</b><span>' + esc(t('usage.via', { t: M.tools.join(', ') })) + '</span></div>' +
         '<div class="r">' + esc(num(M.h5)) + '</div><div class="r">' + esc(num(M.today)) + '</div>';
     }
-    return '<div class="card"><div class="vhead"><h3 class="' + vClass(V.vendor) + '">' + esc(t('usage.vendor', { v: V.label })) + '</h3><span class="big">' + esc(num(V.today)) + '</span></div>' +
+    return '<div class="card"><div class="vhead mqs"><h3 class="' + vClass(V.vendor) + '">' + mq(esc(t('usage.vendor', { v: V.label }))) + '</h3><span class="big">' + esc(num(V.today)) + '</span></div>' +
       '<div class="vsub"><span>' + esc(t('usage.spark')) + '</span><span>' + esc(t('usage.week')) + ': ' + esc(num(V.week)) + '</span></div>' +
       '<div class="spark ' + vClass(V.vendor) + '">' + spark + '</div><div class="models">' + rows + '</div></div>';
   }
@@ -395,7 +433,7 @@
   // ---------------------------------------------------------------- inspector
   function renderInspector() {
     const s = byId(S.sel);
-    const fact = (k, v, title) => v || v === 0 ? '<div><dt>' + esc(t(k)) + '</dt><dd title="' + esc(title || v) + '">' + esc(v) + '</dd></div>' : '';
+    const fact = (k, v, title) => v || v === 0 ? '<div class="mqs"><dt>' + esc(t(k)) + '</dt><dd title="' + esc(title || v) + '">' + mq(esc(v)) + '</dd></div>' : '';
     const parent = s.parent && byId(s.parent);
     const tok = (x) => x ? num(x.in + x.cache + x.out) : '';
     let h = '<button class="btn" id="back">← ' + esc(t('insp.back')) + '</button>' +
@@ -446,21 +484,53 @@
     if (id) $('side').scrollTop = 0;
   }
 
-  // set innerHTML only when it changed, so scroll position and focus survive a refresh
+  // set innerHTML only when it changed, so scroll position and focus survive a refresh; returns true when it did
   function setHTML(el, html) {
-    if (el._html === html) return;
+    if (el._html === html) return false;
     const focusId = document.activeElement && document.activeElement.dataset && document.activeElement.dataset.id;
     el.innerHTML = html; el._html = html;
     if (focusId && el.contains(document.activeElement) === false) {
       const f = el.querySelector('[data-id="' + CSS.escape(focusId) + '"]'); if (f) f.focus({ preventScroll: true });
     }
+    fitMarquees(el);
+    return true;
   }
+  // Overflowing single-line text (.mq inside a clipping box): one cheap measure per render, all reads first and
+  // then all writes. Marks the box .mq-on with the signed distance (right-to-left text is cut on the left, so it
+  // slides the other way) and a duration; CSS animates it only while its row or card is hovered or focused.
+  // The full text also goes into the title attribute, which is what reduced-motion users get.
+  function fitMarquees(root) {
+    const spans = root.querySelectorAll('.mq');
+    if (!spans.length) return;
+    const found = [];
+    for (const s of spans) {
+      const box = s.parentElement, over = box.scrollWidth - box.clientWidth;
+      if (over > 1) found.push([box, over, s.getBoundingClientRect().left < box.getBoundingClientRect().left - 1 ? 1 : -1, s.textContent]);
+      else if (box.classList.contains('mq-on')) found.push([box, 0, 0, '']);
+    }
+    for (const [box, over, sign, text] of found) {
+      box.classList.toggle('mq-on', over > 0);
+      if (over > 0) {
+        box.style.setProperty('--mq', sign * over + 'px');
+        box.style.setProperty('--mq-t', (Math.max(1.2, over / 40) * 2 + 2.4).toFixed(1) + 's');
+        if (!box.closest('[title]')) { box.title = text; box.dataset.mqTitle = '1'; }
+      } else if (box.dataset.mqTitle) { box.removeAttribute('title'); delete box.dataset.mqTitle; }
+    }
+  }
+  // re-measure after the layout width changes or the Office view comes back (hidden elements measure as zero)
+  function refit() {
+    if (S.view !== 'office') return;
+    fitMarquees($('rooms')); fitMarquees($('side')); fitSvgText($('topo'));
+  }
+  let refitTimer = 0;
+  window.addEventListener('resize', () => { clearTimeout(refitTimer); refitTimer = setTimeout(refit, 150); });
 
   // ---------------------------------------------------------------- studio (loaded and run only while it is shown)
   async function setView(v) {
     S.view = v;
     $('vOffice').setAttribute('aria-pressed', v === 'office'); $('vStudio').setAttribute('aria-pressed', v === 'studio');
     document.body.classList.toggle('view-studio', v === 'studio');
+    if (v === 'office') refit();
     if (v === 'studio') {
       if (studio || studioLoading) return;
       studioLoading = true;
@@ -486,13 +556,58 @@
     document.documentElement.dir = (window.LANGS.find((l) => l.id === S.lang) || {}).dir || 'ltr';
     document.querySelectorAll('[data-i18n]').forEach((el) => { el.textContent = t(el.dataset.i18n); });
     document.querySelectorAll('[data-i18n-ph]').forEach((el) => { el.placeholder = t(el.dataset.i18nPh); });
-    $('langBtn').setAttribute('aria-label', t('lang.label')); $('langBtn').title = t('lang.label');
+    const label = (id, key, tipKey) => { $(id).setAttribute('aria-label', t(key)); $(id).title = t(tipKey || key); };
+    label('langBtn', 'lang.label'); label('themeBtn', 'theme.label', 'theme.tip'); label('helpBtn', 'help.btn'); label('helpClose', 'studio.close');
     $('langMenu').innerHTML = window.LANGS.map((l) => '<button role="menuitemradio" aria-checked="' + (l.id === S.lang) + '" data-lang="' + l.id + '" lang="' + l.id + '">' + esc(l.name) + '</button>').join('');
     $('pauseBtn').textContent = S.paused ? t('resume') : t('pause');
     $('hours').value = String(S.hours); $('showDone').checked = S.showDone;
   }
   $('vOffice').onclick = () => setView('office');
   $('vStudio').onclick = () => setView('studio');
+
+  // theme: follows the system until the person picks one, then the choice is kept in localStorage
+  const lightQuery = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null;
+  function savedTheme() { const v = localStorage.getItem('ao.theme'); return v === 'day' || v === 'night' ? v : null; }
+  function applyTheme() {
+    const th = savedTheme() || (lightQuery && lightQuery.matches ? 'day' : 'night');
+    document.documentElement.setAttribute('data-theme', th);
+    $('themeBtn').setAttribute('aria-pressed', String(th === 'day'));
+  }
+  if (lightQuery) {
+    const onScheme = () => { if (!savedTheme()) applyTheme(); };
+    if (lightQuery.addEventListener) lightQuery.addEventListener('change', onScheme); else if (lightQuery.addListener) lightQuery.addListener(onScheme);
+  }
+  $('themeBtn').onclick = () => { localStorage.setItem('ao.theme', document.documentElement.getAttribute('data-theme') === 'day' ? 'night' : 'day'); applyTheme(); };
+
+  // "How it works": a modal <dialog>. showModal() makes the page behind it inert and Esc closes it natively;
+  // the keydown handler keeps Tab inside the dialog and covers browsers without showModal().
+  const help = $('help');
+  let helpOpener = null;
+  function openHelp() {
+    if (help.open) return;
+    helpOpener = document.activeElement;
+    if (typeof help.showModal === 'function') help.showModal(); else help.setAttribute('open', '');
+    $('helpClose').focus();
+  }
+  // focus goes back to whatever opened the dialog (header button or the empty-state button)
+  function restoreFocus() { (helpOpener && document.contains(helpOpener) ? helpOpener : $('helpBtn')).focus(); helpOpener = null; }
+  function closeHelp() {
+    if (!help.open) return;
+    if (typeof help.close === 'function') help.close(); else { help.removeAttribute('open'); restoreFocus(); }
+  }
+  $('helpBtn').onclick = openHelp;
+  $('helpClose').onclick = closeHelp;
+  help.addEventListener('close', restoreFocus);
+  help.addEventListener('click', (e) => { if (e.target === help) closeHelp(); });
+  help.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeHelp(); return; }
+    if (e.key !== 'Tab') return;
+    const items = [...help.querySelectorAll('button, [href], input, select, [tabindex]:not([tabindex="-1"])')];
+    if (!items.length) return;
+    const first = items[0], last = items[items.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  });
   $('pauseBtn').onclick = () => { S.paused = !S.paused; $('pauseBtn').setAttribute('aria-pressed', S.paused); applyStatic(); renderLive(); if (!S.paused) { poll(); loadTrace(); } };
   const langMenu = (open) => { $('langMenu').hidden = !open; $('langBtn').setAttribute('aria-expanded', open); if (open) { const c = $('langMenu').querySelector('[aria-checked="true"]'); if (c) c.focus(); } };
   $('langBtn').onclick = (e) => { e.stopPropagation(); langMenu($('langMenu').hidden); };
@@ -515,6 +630,8 @@
   $('q').oninput = (e) => { S.q = e.target.value.trim().toLowerCase(); renderRooms(); };
   $('toolChips').onclick = (e) => { const b = e.target.closest('[data-tool]'); if (!b) return; S.tool = b.dataset.tool; renderChips(); renderRooms(); };
   $('rooms').onclick = (e) => {
+    if (e.target.closest('[data-help]')) { openHelp(); return; }
+    if (e.target.closest('[data-clear]')) { S.q = ''; $('q').value = ''; S.tool = 'all'; renderChips(); renderRooms(); return; }
     const more = e.target.closest('[data-more]');
     if (more) { toggleSet(S.openRooms, more.dataset.more); renderRooms(); return; }
     const k = e.target.closest('[data-kids]');
@@ -547,7 +664,8 @@
     if (tab) { S.tab = tab.dataset.tab; renderSide(); }
   };
   document.addEventListener('keydown', (e) => {
-    if (e.target.matches('input, select, textarea')) { if (e.key === 'Escape') e.target.blur(); return; }
+    if (help.open) return;
+    if (e.target.matches && e.target.matches('input, select, textarea')) { if (e.key === 'Escape') e.target.blur(); return; }
     if (e.key === '/') { e.preventDefault(); $('q').focus(); }
     else if (e.key === 'Escape') { if (S.view === 'studio' && studio && studio.onEscape) studio.onEscape(); else select(null); }
     else if (e.key === 'v' || e.key === 'V') setView(S.view === 'office' ? 'studio' : 'office');
@@ -559,6 +677,7 @@
     }
   });
 
+  applyTheme();
   applyStatic();
   poll();
 })();

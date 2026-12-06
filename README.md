@@ -45,7 +45,13 @@ The person shown for each agent is the account the tool is signed in with (its d
 
 ## Configuration
 
-Everything works without a config file. To change something, create `agent-office.config.json` next to where you start it, or `~/.config/agent-office/config.json`. See [`agent-office.config.example.json`](agent-office.config.example.json).
+Everything works without a config file. Config files are checked in this order:
+
+1. `--config FILE` if passed (must exist, otherwise the CLI exits with an error)
+2. `./agent-office.config.json` in the current folder
+3. `~/.config/agent-office/config.json`
+
+See [`agent-office.config.example.json`](agent-office.config.example.json).
 
 ```json
 {
@@ -61,7 +67,7 @@ Everything works without a config file. To change something, create `agent-offic
 - `port`, `host`: where the server listens. The default host is `127.0.0.1`, so nothing outside your computer can reach it.
 - `providers.<id>.enabled: false` turns a reader off.
 - `claude-code.quota: "oauth"` turns on the Claude usage check. Claude Code does not store your plan's limits on disk, so this asks Anthropic's usage endpoint, using the sign-in Claude Code saved in `~/.claude/.credentials.json`, every 2 minutes. It is off by default because it is the only network request Agent Office makes. On macOS Claude Code keeps the sign-in in the Keychain, which Agent Office does not read.
-- `antigravity.runs`: a folder of runner jobs (`<yyyymmdd>-<hhmmss>-<agent>/status.json, task.md, response.md`) if you drive Antigravity through a job runner.
+- `antigravity.runs`: a folder of runner jobs (`<yyyymmdd>-<hhmmss>-<agent>/status.json, task.md, response.md`) if you drive Antigravity through a job runner. Set to `""` to disable runner scanning even if `AO_AGY_RUNS` is set.
 
 Environment variables: `AO_PORT`, `AO_CLAUDE_QUOTA=oauth`, `AO_AGY_RUNS`, `AO_ABANDON_MIN` (minutes of silence after which a one-shot agent counts as abandoned, default 90), `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `AGY_BRAIN`, `AGY_NO_USAGE=1`.
 

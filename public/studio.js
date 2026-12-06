@@ -14,14 +14,24 @@ const STATE = { working: 0x4fc08d, idle: 0x8d97a3, stalled: 0xe5a43c, failed: 0x
 
 // Stylised worker palettes: 2-3 clothing colours per person, harmonised with vendor hue
 const TOP_PALETTE = {
-  anthropic: [0xd89b62, 0xc77e4c, 0xdfb17d, 0xb86f46],
-  openai:    [0xa8bac9, 0x8da4b8, 0xc1cdd8, 0x7a93a8],
-  google:    [0x5f96ed, 0x4c7fd4, 0x78abfa, 0x4b6fb8],
-  other:     [0x97a879, 0x7e9468, 0xadb88d, 0x6f8760],
+  anthropic: [0xd89b62, 0xc77e4c, 0xdfb17d, 0xb86f46, 0xe2a86b, 0xab693e],
+  openai:    [0xa8bac9, 0x8da4b8, 0xc1cdd8, 0x7a93a8, 0xb2c2cf, 0x6f879c],
+  google:    [0x5f96ed, 0x4c7fd4, 0x78abfa, 0x4b6fb8, 0x6ba0f2, 0x3e6ec2],
+  other:     [0x97a879, 0x7e9468, 0xadb88d, 0x6f8760, 0x8ea072, 0x647a56],
 };
 const ACCENT_PALETTE = [0xf2ede4, 0x2b313a, 0x364a63, 0x753c42, 0xdcc59e, 0x31524c, 0xe3d9c8, 0x4d3f59];
 const PANTS_PALETTE  = [0x2b3446, 0x343840, 0x6e604f, 0x36463b, 0x473c35, 0x3b4b5f];
 const SHOE_PALETTE   = [0x22252b, 0x4e392a, 0x2f3b4d, 0xd6d1c7];
+const CHAIR_PALETTE  = [0x2b3038, 0x334052, 0x2f433b, 0x4a3338, 0x474038, 0x2c424b];
+const BOOK_PALETTE   = [0x7b4540, 0x3d546d, 0x4b644a, 0x8d6e43, 0x5c4a6b, 0x6a5b4e];
+const SOFA_PALETTE   = [0x394554, 0x4a3d36, 0x384b44, 0x4b3b42, 0x3e424b];
+const BODY_TYPES = [
+  { sx: 1.00, sy: 1.00, sz: 1.00, tx: 1.00, tz: 1.00 },
+  { sx: 0.94, sy: 1.07, sz: 0.95, tx: 0.94, tz: 0.95 },
+  { sx: 0.97, sy: 0.92, sz: 0.97, tx: 0.98, tz: 0.98 },
+  { sx: 1.08, sy: 1.00, sz: 1.06, tx: 1.12, tz: 1.08 },
+  { sx: 1.05, sy: 1.06, sz: 1.04, tx: 1.08, tz: 1.05 },
+];
 const SKIN = [0xf0cfb5, 0xe3b895, 0xc9946e, 0xa7724f, 0x85553a, 0x66402c];
 const HAIR = [0x241c16, 0x4c3320, 0x191a1d, 0x8c6840, 0x6c7178, 0xa6442c, 0x38281e];
 // carpet tints, one per office: muted and distinct from the vendor colours
@@ -36,6 +46,9 @@ const POSES = {
   failed:  { spineX: -0.28, spineZ: 0, headX: 0.32, headY: 0, headZ: 0, lArmX: 0.90, lArmZ: 0.12, lElbX: 1.94, lElbZ: 0.26, rArmX: 0.90, rArmZ: -0.12, rElbX: 1.94, rElbZ: -0.26 },
   done:    { spineX: 0, spineZ: 0, headX: 0, headY: 0, headZ: 0, lArmX: 0.1, lArmZ: 0.06, lElbX: 1.0, lElbZ: 0.1, rArmX: 0.1, rArmZ: -0.06, rElbX: 1.0, rElbZ: -0.1 },
 };
+const REC_ACTIVE_POSE = { spineX: -0.05, spineZ: 0, headX: -0.02, headY: 0.04, headZ: 0, lArmX: 0.44, lArmZ: 0.05, lElbX: 1.22, lElbZ: 0.20, rArmX: 0.44, rArmZ: -0.05, rElbX: 1.22, rElbZ: -0.20 };
+const REC_EMPTY_POSE  = { spineX: 0.07, spineZ: 0, headX: 0.15, headY: 0.06, headZ: -0.04, lArmX: 0.40, lArmZ: 0.06, lElbX: 1.16, lElbZ: 0.18, rArmX: 0.72, rArmZ: -0.14, rElbX: 1.98, rElbZ: -0.32 };
+const VISITOR_POSE    = { spineX: 0.13, spineZ: 0, headX: 0.04, headY: -0.08, headZ: 0.02, lArmX: 0.22, lArmZ: 0.06, lElbX: 0.96, lElbZ: 0.24, rArmX: 0.28, rArmZ: -0.06, rElbX: 1.04, rElbZ: -0.22 };
 
 export function mount(host, api) {
   let renderer;
@@ -54,13 +67,15 @@ export function mount(host, api) {
   ui.className = 'st-ui';
   ui.innerHTML = '<aside class="st-panel"><h2 class="st-h"></h2><div class="st-list"></div></aside>' +
     '<div class="st-signs"></div>' +
-    '<div class="st-focus" hidden><button class="btn st-back" data-act="overview"></button><span class="st-crumb"></span></div>' +
+    '<div class="st-focus" hidden><button class="btn st-back" data-act="back"></button><span class="st-crumb"></span></div>' +
     '<div class="st-toasts" aria-live="polite"></div>' +
+    '<div class="st-empty" role="status" hidden><h3 class="st-empty-t"></h3><p class="st-empty-b"></p></div>' +
     '<section class="st-card" hidden></section>' +
     '<div class="st-bar"><button class="btn" data-act="overview"></button><button class="btn" data-act="orbit" aria-pressed="false"></button><span class="st-hint"></span></div>' +
     '<div class="st-tip" hidden></div>';
   host.appendChild(ui);
   const $ = (sel) => ui.querySelector(sel);
+  const tipEl = $('.st-tip');
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
   // ---------------------------------------------------------------- scene & lighting
@@ -85,15 +100,22 @@ export function mount(host, api) {
     deskCross: new THREE.BoxGeometry(1.26, 0.032, 0.032),
     monitor: new THREE.BoxGeometry(0.66, 0.40, 0.032), screen: new THREE.PlaneGeometry(0.60, 0.34),
     stand: new THREE.BoxGeometry(0.052, 0.22, 0.042), standBase: new THREE.BoxGeometry(0.24, 0.018, 0.16),
+    monitorSmall: new THREE.BoxGeometry(0.44, 0.30, 0.028), screenSmall: new THREE.PlaneGeometry(0.39, 0.25),
+    standSmall: new THREE.BoxGeometry(0.042, 0.16, 0.036), standBaseSmall: new THREE.BoxGeometry(0.16, 0.015, 0.12),
     keyboard: new THREE.BoxGeometry(0.42, 0.018, 0.145), keyStrip: new THREE.BoxGeometry(0.38, 0.008, 0.105),
     mousePad: new THREE.BoxGeometry(0.22, 0.006, 0.20), mouse: new THREE.CapsuleGeometry(0.025, 0.034, 4, 8),
     notebook: new THREE.BoxGeometry(0.19, 0.016, 0.25),
+    book: new THREE.BoxGeometry(0.17, 0.028, 0.23),
+    lampBase: new THREE.CylinderGeometry(0.068, 0.075, 0.02, 10), lampArm: new THREE.CylinderGeometry(0.010, 0.010, 0.26, 6),
+    lampShade: new THREE.ConeGeometry(0.072, 0.09, 10), lampBulb: new THREE.CircleGeometry(0.052, 10),
+    miniPot: new THREE.CylinderGeometry(0.056, 0.042, 0.085, 8), miniLeaves: new THREE.DodecahedronGeometry(0.082, 0),
+    photoFrame: new THREE.BoxGeometry(0.13, 0.16, 0.018), photoInner: new THREE.PlaneGeometry(0.10, 0.13),
     // Ergonomic swivel chair
     chairSeat: new THREE.BoxGeometry(0.46, 0.068, 0.44), chairBack: new THREE.BoxGeometry(0.44, 0.46, 0.058),
     chairSpine: new THREE.BoxGeometry(0.075, 0.36, 0.045), chairStem: new THREE.CylinderGeometry(0.028, 0.034, 0.37, 8),
     chairFoot: new THREE.BoxGeometry(0.042, 0.028, 0.25), chairArm: new THREE.BoxGeometry(0.044, 0.028, 0.27),
     chairArmPost: new THREE.BoxGeometry(0.032, 0.20, 0.032),
-    // Stylised person anatomy
+    // Stylised person anatomy (streamlined to keep every worker under 35 meshes)
     pelvis: new THREE.CapsuleGeometry(0.095, 0.14, 6, 10),
     torso: new THREE.LatheGeometry(torsoPts, 16),
     collar: new THREE.TorusGeometry(0.068, 0.022, 8, 14),
@@ -109,7 +131,7 @@ export function mount(host, api) {
     glassesBridge: new THREE.BoxGeometry(0.022, 0.0055, 0.0055),
     hpBand: new THREE.TorusGeometry(0.136, 0.013, 6, 16, Math.PI),
     hpCup: new THREE.CylinderGeometry(0.040, 0.040, 0.026, 10),
-    // Hairstyles
+    // Hairstyles & headwear
     hairCap: new THREE.SphereGeometry(0.134, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.49),
     hairBack: new THREE.SphereGeometry(0.128, 14, 10),
     hairFringe: new THREE.CapsuleGeometry(0.028, 0.105, 5, 8),
@@ -118,24 +140,31 @@ export function mount(host, api) {
     hairBun: new THREE.SphereGeometry(0.062, 12, 10),
     hairTie: new THREE.TorusGeometry(0.040, 0.010, 6, 10),
     hairPuff: new THREE.SphereGeometry(0.052, 10, 8),
+    capVisor: new THREE.CylinderGeometry(0.115, 0.115, 0.015, 12),
     // Articulated arms & hands
-    shoulder: new THREE.SphereGeometry(0.056, 10, 8),
-    upperArm: new THREE.CapsuleGeometry(0.044, 0.135, 6, 10),
-    elbow: new THREE.SphereGeometry(0.041, 8, 8),
-    forearmUpper: new THREE.CapsuleGeometry(0.040, 0.065, 6, 10),
+    upperArm: new THREE.CapsuleGeometry(0.045, 0.145, 6, 10),
+    forearmFull: new THREE.CapsuleGeometry(0.038, 0.145, 6, 10),
+    forearmUpper: new THREE.CapsuleGeometry(0.041, 0.068, 6, 10),
     forearmLower: new THREE.CapsuleGeometry(0.034, 0.105, 6, 10),
-    cuff: new THREE.TorusGeometry(0.040, 0.011, 6, 10),
-    palm: new THREE.BoxGeometry(0.060, 0.056, 0.022),
-    fingers: new THREE.BoxGeometry(0.054, 0.044, 0.018),
-    thumb: new THREE.CapsuleGeometry(0.010, 0.022, 4, 6),
+    hand: new THREE.CapsuleGeometry(0.025, 0.048, 4, 8),
     // Legs & shoes
     thigh: new THREE.CapsuleGeometry(0.066, 0.24, 6, 10),
-    knee: new THREE.SphereGeometry(0.058, 8, 8),
-    calf: new THREE.CapsuleGeometry(0.047, 0.28, 6, 10),
+    calf: new THREE.CapsuleGeometry(0.047, 0.30, 6, 10),
     shoe: new THREE.CapsuleGeometry(0.045, 0.105, 6, 10),
-    // Props & indicators
+    // Office, lobby props & indicators
     pot: new THREE.CylinderGeometry(0.22, 0.16, 0.36, 10), leaves: new THREE.DodecahedronGeometry(0.38, 1),
     mug: new THREE.CylinderGeometry(0.044, 0.038, 0.095, 10), mugHandle: new THREE.TorusGeometry(0.024, 0.007, 6, 10, Math.PI),
+    bellBase: new THREE.CylinderGeometry(0.068, 0.075, 0.016, 12),
+    bellDome: new THREE.SphereGeometry(0.058, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.5),
+    bellBtn: new THREE.CylinderGeometry(0.014, 0.014, 0.016, 8),
+    coolerBody: new THREE.BoxGeometry(0.36, 0.72, 0.36),
+    coolerJug: new THREE.CylinderGeometry(0.13, 0.13, 0.34, 12),
+    coolerNeck: new THREE.CylinderGeometry(0.055, 0.12, 0.07, 10),
+    tableTop: new THREE.CylinderGeometry(0.42, 0.42, 0.042, 16),
+    tableStem: new THREE.CylinderGeometry(0.04, 0.048, 0.64, 8),
+    tableBase: new THREE.CylinderGeometry(0.24, 0.26, 0.028, 12),
+    stoolSeat: new THREE.CylinderGeometry(0.17, 0.17, 0.05, 12),
+    stoolLeg: new THREE.CylinderGeometry(0.025, 0.032, 0.42, 8),
     ring: new THREE.RingGeometry(0.56, 0.72, 28), focusRing: new THREE.RingGeometry(0.50, 0.60, 32),
     packet: new THREE.SphereGeometry(0.065, 8, 6),
   };
@@ -172,6 +201,12 @@ export function mount(host, api) {
     roomFocus: new THREE.LineBasicMaterial({ color: 0x6fa2f6, transparent: true, opacity: 0.9 }),
     roomHover: new THREE.LineBasicMaterial({ color: 0xece8e0, transparent: true, opacity: 0.45 }),
     pot: mat(0xc9c2b4, 's', { roughness: 0.85 }), leaves: mat(0x4b7a48, 's', { roughness: 0.82 }), mug: mat(0xece6da, 's', { roughness: 0.35 }),
+    miniPot: mat(0xb87654, 's', { roughness: 0.82 }), lampShade: mat(0x3a4350, 's', { roughness: 0.55, metalness: 0.25 }),
+    lampGlow: mat(0xffe8b8, 'b'), frameWood: mat(0x6b4e37, 's', { roughness: 0.72 }), photoCard: mat(0xd7e1e8, 's', { roughness: 0.85 }),
+    bellBrass: mat(0xd6b05c, 's', { roughness: 0.28, metalness: 0.65 }),
+    coolerBody: mat(0xdad7d0, 's', { roughness: 0.65 }), coolerJug: mat(0x7cbbe3, 's', { transparent: true, opacity: 0.65, roughness: 0.18 }),
+    shelfWood: mat(0x8e6f52, 's', { roughness: 0.75 }), tableTop: mat(0xc4a480, 's', { roughness: 0.68 }),
+    recScreen: mat(0x3a5d6e, 'b'), recScreenDim: mat(0x22303a, 'b'),
     // Dark office material variants (shared via mat(), no per-mesh cloning)
     wallDark: mat(darken(WALL, 0.34), 's', { roughness: 0.92 }), trimDark: mat(0x32302d, 's', { roughness: 0.78, metalness: 0.1 }),
     glassDark: mat(0x4a667a, 's', { transparent: true, opacity: 0.25, depthWrite: false, roughness: 0.2, metalness: 0.1 }),
@@ -180,6 +215,10 @@ export function mount(host, api) {
     keyboardDark: mat(0x13161a, 's', { roughness: 0.8 }), keycapDark: mat(0x21252c, 's', { roughness: 0.85 }),
     mousePadDark: mat(0x14171c, 's', { roughness: 0.95 }), notebookDark: mat(0x524f49, 's', { roughness: 0.92 }),
     potDark: mat(0x4a4842, 's', { roughness: 0.9 }), leavesDark: mat(0x213520, 's', { roughness: 0.9 }), mugDark: mat(0x54524e, 's', { roughness: 0.55 }),
+    miniPotDark: mat(0x442e22, 's', { roughness: 0.9 }), lampShadeDark: mat(0x1a1e24, 's', { roughness: 0.7 }),
+    frameWoodDark: mat(0x291f17, 's', { roughness: 0.85 }), photoCardDark: mat(0x4b5158, 's', { roughness: 0.92 }),
+    coolerBodyDark: mat(0x4c4b49, 's', { roughness: 0.85 }), coolerJugDark: mat(0x2c4557, 's', { transparent: true, opacity: 0.55, roughness: 0.3 }),
+    shelfWoodDark: mat(0x362b21, 's', { roughness: 0.88 }), tableTopDark: mat(0x483d30, 's', { roughness: 0.85 }),
     // Active office warm unlit ceiling glow & wall-top strips (no real lights, no shadows)
     ceilGlow: mat(0xfff0d4, 'b', { transparent: true, opacity: 0.055, depthWrite: false, side: THREE.DoubleSide }),
     lightStrip: mat(0xffe9c2, 'b', { transparent: true, opacity: 0.72 }),
@@ -206,6 +245,7 @@ export function mount(host, api) {
     t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(1, 0.5);
     codeTex[v] = { tex: t, mat: new THREE.MeshBasicMaterial({ map: t }) };
   }
+  const codeTexList = Object.values(codeTex);
   const sprite = (draw) => new THREE.SpriteMaterial({ map: canvasTex(64, 64, draw), depthWrite: false });
   const SP = {
     alert: sprite((g) => { g.fillStyle = '#e2655d'; g.beginPath(); g.moveTo(32, 4); g.lineTo(60, 56); g.lineTo(4, 56); g.closePath(); g.fill(); g.fillStyle = '#fff'; g.font = 'bold 34px sans-serif'; g.textAlign = 'center'; g.fillText('!', 32, 50); }),
@@ -219,21 +259,83 @@ export function mount(host, api) {
   const arcs = new THREE.Group(); world.add(arcs);
 
   const desks = new Map(); // id -> desk
-  let rooms = [];          // { key, name, group, el, door, center, w, d, side, size, border, arr }
+  let rooms = [];          // { key, name, group, el, door, center, w, d, side, size, border, arr, swaps }
   let links = [];          // { line, packet, curve, child, t }
-  let layoutKey = '', lastState = null, selected = null, hovered = null, hoveredRoom = null;
-  let focusMode = 'overview', focusedRoomKey = null;
+  let lobbyActors = null;  // { rec, recScreen, handMug, counterMug, counterBook, visitor }
+  let layoutKey = null, lastState = null, selected = null, hovered = null, hoveredRoom = null;
+  let focusMode = 'overview', focusedRoomKey = null, isEmpty = false;
   let autoOrbit = false, feedTimer = 0, feedFor = null, feed = null;
 
   // ---------------------------------------------------------------- props
   function add(parent, geo, material, x, y, z, sx, sy, sz) {
     const m = new THREE.Mesh(geo, material); m.position.set(x, y, z); if (sx != null) m.scale.set(sx, sy, sz); parent.add(m); return m;
   }
-  function plant(parent, x, z) {
-    const pot = add(parent, G.pot, M.pot, x, 0.18, z);
-    const l = add(parent, G.leaves, M.leaves, x, 0.68, z, 0.95, 1.2, 0.95);
+  function addSwap(swaps, parent, geo, litMat, darkMat, x, y, z, sx, sy, sz) {
+    const m = add(parent, geo, litMat, x, y, z, sx, sy, sz);
+    if (swaps) swaps.push([m, litMat, darkMat]);
+    return m;
+  }
+  function plant(parent, x, z, swaps) {
+    const pot = addSwap(swaps, parent, G.pot, M.pot, M.potDark, x, 0.18, z);
+    const l = addSwap(swaps, parent, G.leaves, M.leaves, M.leavesDark, x, 0.68, z, 0.95, 1.2, 0.95);
     l.rotation.y = (x + z) * 0.7;
     return { pot, leaves: l };
+  }
+  function addSwivelChair(parent, swaps, x, z, rotY, chairMat, chairDarkMat) {
+    const chair = new THREE.Group(); chair.position.set(x, 0, z); chair.rotation.y = rotY; parent.add(chair);
+    addSwap(swaps, chair, G.chairSeat, chairMat, chairDarkMat, 0, 0.475, 0);
+    addSwap(swaps, chair, G.chairBack, chairMat, chairDarkMat, 0, 0.79, 0.21);
+    addSwap(swaps, chair, G.chairSpine, M.chairMetal, M.chairMetalDark, 0, 0.59, 0.22);
+    addSwap(swaps, chair, G.chairStem, M.chairMetal, M.chairMetalDark, 0, 0.24, 0);
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2;
+      const f = addSwap(swaps, chair, G.chairFoot, M.chairMetal, M.chairMetalDark, Math.sin(a) * 0.12, 0.03, Math.cos(a) * 0.12);
+      f.rotation.y = a;
+    }
+    for (const sx of [-0.255, 0.255]) {
+      addSwap(swaps, chair, G.chairArmPost, M.chairMetal, M.chairMetalDark, sx, 0.57, 0.02);
+      addSwap(swaps, chair, G.chairArm, chairMat, chairDarkMat, sx, 0.675, 0.0);
+    }
+    return chair;
+  }
+  function addBookshelf(parent, swaps, x, z, rotY, seed) {
+    const sh = new THREE.Group(); sh.position.set(x, 0, z); sh.rotation.y = rotY; parent.add(sh);
+    addSwap(swaps, sh, G.box, M.shelfWood, M.shelfWoodDark, 0, 0.56, 0.135, 1.12, 1.12, 0.03);
+    addSwap(swaps, sh, G.box, M.shelfWood, M.shelfWoodDark, -0.54, 0.56, 0, 0.04, 1.12, 0.30);
+    addSwap(swaps, sh, G.box, M.shelfWood, M.shelfWoodDark, 0.54, 0.56, 0, 0.04, 1.12, 0.30);
+    for (const sy of [0.04, 0.38, 0.72, 1.08]) addSwap(swaps, sh, G.box, M.shelfWood, M.shelfWoodDark, 0, sy, 0, 1.12, 0.03, 0.30);
+    const rows = [[-0.26, 0.51, 0.32], [0.22, 0.50, 0.28], [-0.14, 0.85, 0.36], [0.30, 0.84, 0.22]];
+    for (let i = 0; i < rows.length; i++) {
+      const [bx, by, bw] = rows[i];
+      const col = BOOK_PALETTE[(seed + i) % BOOK_PALETTE.length];
+      addSwap(swaps, sh, G.box, mat(col, 's', { roughness: 0.82 }), mat(darken(col, 0.38), 's', { roughness: 0.9 }), bx, by, 0.02, bw, 0.22, 0.20);
+    }
+  }
+  function addWaterCooler(parent, swaps, x, z, rotY) {
+    const wc = new THREE.Group(); wc.position.set(x, 0, z); wc.rotation.y = rotY || 0; parent.add(wc);
+    addSwap(swaps, wc, G.coolerBody, M.coolerBody, M.coolerBodyDark, 0, 0.36, 0);
+    addSwap(swaps, wc, G.coolerNeck, M.coolerJug, M.coolerJugDark, 0, 0.755, 0);
+    addSwap(swaps, wc, G.coolerJug, M.coolerJug, M.coolerJugDark, 0, 0.96, 0);
+    addSwap(swaps, wc, G.box, M.leg, M.legDark, 0, 0.62, -0.18, 0.14, 0.06, 0.04);
+  }
+  function addSofaCorner(parent, swaps, x, z, rotY, colorHex) {
+    const sf = new THREE.Group(); sf.position.set(x, 0, z); sf.rotation.y = rotY || 0; parent.add(sf);
+    const lit = mat(colorHex, 's', { roughness: 0.86 }), dk = mat(darken(colorHex, 0.38), 's', { roughness: 0.92 });
+    addSwap(swaps, sf, G.box, lit, dk, 0, 0.22, 0, 1.26, 0.34, 0.54);
+    addSwap(swaps, sf, G.box, lit, dk, 0, 0.46, -0.22, 1.26, 0.44, 0.12);
+    addSwap(swaps, sf, G.box, lit, dk, -0.58, 0.38, 0, 0.11, 0.30, 0.54);
+    addSwap(swaps, sf, G.box, lit, dk, 0.58, 0.38, 0, 0.11, 0.30, 0.54);
+  }
+  function addMeetingTable(parent, swaps, x, z, stoolHex) {
+    const mt = new THREE.Group(); mt.position.set(x, 0, z); parent.add(mt);
+    addSwap(swaps, mt, G.tableTop, M.tableTop, M.tableTopDark, 0, 0.66, 0);
+    addSwap(swaps, mt, G.tableStem, M.chairMetal, M.chairMetalDark, 0, 0.33, 0);
+    addSwap(swaps, mt, G.tableBase, M.chairMetal, M.chairMetalDark, 0, 0.015, 0);
+    const sLit = mat(stoolHex, 's', { roughness: 0.82 }), sDk = mat(darken(stoolHex, 0.38), 's', { roughness: 0.9 });
+    for (const sx of [-0.54, 0.54]) {
+      addSwap(swaps, mt, G.stoolSeat, sLit, sDk, sx, 0.44, 0);
+      addSwap(swaps, mt, G.stoolLeg, M.chairMetal, M.chairMetalDark, sx, 0.21, 0);
+    }
   }
   function whiteboard(parent, x, y, z, rotY, title, lines) {
     const t = canvasTex(256, 128, (g, w, h) => {
@@ -247,129 +349,251 @@ export function mount(host, api) {
 
   // ---------------------------------------------------------------- stylised worker & desk (faces -z in local space)
   function buildHair(head, hairMat, accentMat, style) {
+    if (style === 5) return; // bald
+    if (style === 6) {
+      // Baseball cap (crown + visor + back tuft)
+      const crown = add(head, G.hairCap, accentMat, 0, 0.026, 0.010, 1.03, 1.08, 1.05);
+      crown.rotation.x = 0.20;
+      const visor = add(head, G.capVisor, accentMat, 0, 0.058, -0.095, 0.92, 1.0, 0.68);
+      visor.rotation.x = 0.12;
+      add(head, G.hairBack, hairMat, 0, -0.005, 0.052, 0.88, 0.76, 0.68);
+      return;
+    }
     const cap = add(head, G.hairCap, hairMat, 0, 0.022, 0.012, 0.98, 1.04, 1.02);
     cap.rotation.x = 0.28;
+    if (style === 2) {
+      // Long flowing hair past shoulders
+      add(head, G.hairBack, hairMat, 0, -0.075, 0.056, 1.04, 1.52, 0.80);
+      const bL = add(head, G.hairBob, hairMat, -0.096, -0.080, 0.025, 0.70, 1.32, 1.04); bL.rotation.z = 0.05;
+      const bR = add(head, G.hairBob, hairMat, 0.096, -0.080, 0.025, 0.70, 1.32, 1.04); bR.rotation.z = -0.05;
+      return;
+    }
     add(head, G.hairBack, hairMat, 0, 0.018, 0.042, 0.94, 0.92, 0.78);
     if (style === 0) {
       // Neat short crop with soft upper forehead fringe
       const f = add(head, G.hairFringe, hairMat, 0, 0.105, -0.062, 1.05, 0.72, 0.85);
       f.rotation.z = Math.PI / 2; f.rotation.y = 0.08;
     } else if (style === 1) {
-      // Side-parted swept style
+      // Side-parted swept short style
       const f = add(head, G.hairFringe, hairMat, 0.025, 0.110, -0.056, 1.12, 0.78, 0.88);
       f.rotation.set(0.12, 0.18, Math.PI / 2 - 0.18);
       add(head, G.hairPuff, hairMat, -0.075, 0.082, 0.0, 0.88, 0.82, 1.02);
-    } else if (style === 2) {
-      // Shoulder-length sleek bob
-      add(head, G.hairBack, hairMat, 0, -0.028, 0.048, 1.02, 1.08, 0.84);
-      const bL = add(head, G.hairBob, hairMat, -0.094, -0.042, 0.032, 0.68, 0.96, 1.06); bL.rotation.z = 0.06;
-      const bR = add(head, G.hairBob, hairMat, 0.094, -0.042, 0.032, 0.68, 0.96, 1.06); bR.rotation.z = -0.06;
-      const f = add(head, G.hairFringe, hairMat, 0, 0.104, -0.058, 1.04, 0.64, 0.78); f.rotation.z = Math.PI / 2;
     } else if (style === 3) {
       // High ponytail with hair tie
       const tie = add(head, G.hairTie, accentMat, 0, 0.055, 0.126); tie.rotation.x = 0.4;
       const pony = add(head, G.hairPony, hairMat, 0, -0.035, 0.165, 1.0, 1.05, 0.95); pony.rotation.x = -0.35;
-    } else if (style === 4) {
-      // Neat top bun
+    } else {
+      // Neat top bun (style === 4)
       const tie = add(head, G.hairTie, accentMat, 0, 0.126, 0.055); tie.rotation.x = Math.PI / 2 + 0.35;
       add(head, G.hairBun, hairMat, 0, 0.156, 0.064, 1.02, 0.92, 1.02);
-    } else {
-      // Curly / wavy crown volume
-      const pts = [[0, 0.125, -0.012], [-0.078, 0.106, -0.005], [0.078, 0.106, -0.005], [-0.072, 0.082, 0.072], [0.072, 0.082, 0.072], [0, 0.112, 0.072], [-0.098, 0.045, 0.035], [0.098, 0.045, 0.035]];
-      for (const [x, y, z] of pts) add(head, G.hairPuff, hairMat, x, y, z, 0.90, 0.86, 0.90);
     }
   }
 
-  function buildArm(side, sleeveMat, cuffMat, skinMat, rolled) {
+  function buildArm(side, sleeveMat, skinMat, rolled) {
     const sign = side === 'L' ? -1 : 1;
     const arm = new THREE.Group();
     arm.position.set(sign * 0.174, 0.398, -0.005);
-    const sh = add(arm, G.shoulder, sleeveMat, 0, 0, 0);
-    const up = add(arm, G.upperArm, sleeveMat, 0, -0.108, 0);
+    const up = add(arm, G.upperArm, sleeveMat, 0, -0.095, 0);
     const elbow = new THREE.Group();
-    elbow.position.set(0, -0.215, 0);
+    elbow.position.set(0, -0.210, 0);
     arm.add(elbow);
-    const ej = add(elbow, G.elbow, sleeveMat, 0, 0, 0);
-    const fu = add(elbow, G.forearmUpper, sleeveMat, 0, -0.052, 0);
-    let fl, cuff;
+    const sleeveMeshes = [up];
     if (rolled) {
-      cuff = add(elbow, G.cuff, cuffMat, 0, -0.095, 0); cuff.rotation.x = Math.PI / 2;
-      fl = add(elbow, G.forearmLower, skinMat, 0, -0.150, 0);
+      sleeveMeshes.push(add(elbow, G.forearmUpper, sleeveMat, 0, -0.048, 0));
+      add(elbow, G.forearmLower, skinMat, 0, -0.140, 0);
     } else {
-      fl = add(elbow, G.forearmLower, sleeveMat, 0, -0.140, 0);
-      cuff = add(elbow, G.cuff, cuffMat, 0, -0.195, 0); cuff.rotation.x = Math.PI / 2;
+      sleeveMeshes.push(add(elbow, G.forearmFull, sleeveMat, 0, -0.095, 0));
     }
     const hand = new THREE.Group();
-    hand.position.set(0, -0.215, 0);
+    hand.position.set(0, -0.205, 0);
     elbow.add(hand);
-    add(hand, G.palm, skinMat, 0, -0.026, 0);
-    const fg = add(hand, G.fingers, skinMat, 0, -0.064, 0.008); fg.rotation.x = 0.28;
-    const th = add(hand, G.thumb, skinMat, -sign * 0.033, -0.026, 0.006); th.rotation.z = sign * 0.42;
-    return { arm, elbow, hand, sleeveMeshes: rolled ? [sh, up, ej, fu] : [sh, up, ej, fu, fl], cuff };
+    add(hand, G.hand, skinMat, 0, -0.036, 0, 1.05, 1.0, 0.58);
+    return { arm, elbow, hand, sleeveMeshes };
   }
 
   function outfitColors(id, vendor) {
     const pal = TOP_PALETTE[vendor] || TOP_PALETTE.other;
-    const top = pal[hash(id + 'top') % pal.length];
+    const ti = hash(id + 'top') % pal.length;
+    const top = pal[ti];
+    const sleeve = pal[(ti + 1 + (hash(id + 'slv') % (pal.length - 1))) % pal.length];
     const accent = ACCENT_PALETTE[hash(id + 'acc') % ACCENT_PALETTE.length];
     const pants = PANTS_PALETTE[hash(id + 'pan') % PANTS_PALETTE.length];
     const shoe = SHOE_PALETTE[hash(id + 'sho') % SHOE_PALETTE.length];
-    const style = hash(id + 'sty') % 3; // 0: blazer/cardigan, 1: crewneck+collar, 2: vest+shirt
-    return { top, accent, pants, shoe, style };
+    const style = hash(id + 'sty') % 4; // 0: solid + scarf, 1: two-tone vendor sleeves, 2: vest + vendor sleeves, 3: vendor jacket
+    return { top, sleeve, accent, pants, shoe, style };
+  }
+
+  function buildPerson(opts) {
+    const bt = opts.bodyType || BODY_TYPES[0];
+    const p = new THREE.Group();
+    p.scale.set(1.06 * bt.sx, 1.06, 1.06 * bt.sz);
+
+    const skinMat = mat(opts.skin, 's', { roughness: 0.72 });
+    const hairMat = mat(opts.hair, 's', { roughness: 0.65 });
+    const topMat = mat(opts.top, 's', { roughness: 0.80 });
+    const sleeveShadeMat = mat(opts.sleeve != null ? opts.sleeve : opts.top, 's', { roughness: 0.80 });
+    const accentMat = mat(opts.accent, 's', { roughness: 0.78 });
+    const pantsMat = mat(opts.pants, 's', { roughness: 0.85 });
+    const shoeMat = mat(opts.shoe, 's', { roughness: 0.62 });
+
+    // Pelvis, thighs, calves, shoes (grounded on seat & floor)
+    const pelv = add(p, G.pelvis, pantsMat, 0, 0.505, 0.02); pelv.rotation.z = Math.PI / 2;
+    for (const sx of [-0.092, 0.092]) {
+      const th = add(p, G.thigh, pantsMat, sx, 0.51, -0.14); th.rotation.x = Math.PI / 2;
+      add(p, G.calf, pantsMat, sx, 0.295, -0.315);
+      const sh = add(p, G.shoe, shoeMat, sx, 0.042, -0.37, 1.0, 0.75, 1.0); sh.rotation.x = Math.PI / 2;
+    }
+
+    // Articulated upper body (spine pivot at waist; vertical/width body variation here keeps feet grounded)
+    const spine = new THREE.Group();
+    spine.position.set(0, 0.54, 0.01);
+    spine.scale.set(bt.tx, bt.sy, bt.tz);
+    p.add(spine);
+
+    const st = opts.outfitStyle || 0;
+    const torsoMat = st === 2 ? accentMat : st === 3 ? sleeveShadeMat : topMat;
+    const sleeveMat = st === 1 ? sleeveShadeMat : topMat;
+    const innerMat = st === 2 ? topMat : accentMat;
+
+    const torso = add(spine, G.torso, torsoMat, 0, 0, 0, 1.18, 1.0, 0.80);
+    const collar = add(spine, G.collar, innerMat, 0, 0.448, 0); collar.rotation.x = Math.PI / 2;
+    if (st === 0) {
+      const sc = add(spine, G.scarf, innerMat, 0, 0.435, -0.006, 1.08, 0.92, 1.0); sc.rotation.x = Math.PI / 2 + 0.14;
+    } else {
+      const belt = add(spine, G.belt, shoeMat, 0, 0.025, 0, 1.16, 0.82, 1.0); belt.rotation.x = Math.PI / 2;
+    }
+
+    // Neck & head (counter-scaled gently so heads stay proportional across body types)
+    add(spine, G.neck, skinMat, 0, 0.485, 0);
+    const head = new THREE.Group();
+    head.position.set(0, 0.615, 0);
+    head.scale.set(1 / bt.tx, 1 / bt.sy, 1 / bt.tz);
+    spine.add(head);
+    add(head, G.head, skinMat, 0, 0, 0, 0.94, 1.07, 0.98);
+    add(head, G.ear, skinMat, -0.118, -0.005, 0.008, 0.55, 1.0, 0.85);
+    add(head, G.ear, skinMat, 0.118, -0.005, 0.008, 0.55, 1.0, 0.85);
+    add(head, G.eye, M.eye, -0.042, 0.012, -0.116);
+    add(head, G.eye, M.eye, 0.042, 0.012, -0.116);
+    add(head, G.brow, hairMat, -0.042, 0.042, -0.116);
+    add(head, G.brow, hairMat, 0.042, 0.042, -0.116);
+    add(head, G.nose, skinMat, 0, -0.016, -0.124, 0.8, 0.9, 0.8);
+
+    buildHair(head, hairMat, innerMat, opts.hairStyle);
+    if (opts.hasGlasses) {
+      add(head, G.glassesRim, M.glasses, -0.042, 0.012, -0.124);
+      add(head, G.glassesRim, M.glasses, 0.042, 0.012, -0.124);
+      add(head, G.glassesBridge, M.glasses, 0, 0.016, -0.125);
+    } else if (opts.hasHeadset && opts.hairStyle !== 6) {
+      add(head, G.hpBand, M.hp, 0, 0.025, 0.005);
+      const cL = add(head, G.hpCup, M.hp, -0.132, 0.0, 0.005); cL.rotation.z = Math.PI / 2;
+      const cR = add(head, G.hpCup, M.hp, 0.132, 0.0, 0.005); cR.rotation.z = Math.PI / 2;
+    }
+
+    const armL = buildArm('L', sleeveMat, skinMat, !!opts.rolled);
+    const armR = buildArm('R', sleeveMat, skinMat, !!opts.rolled);
+    spine.add(armL.arm); spine.add(armR.arm);
+
+    const topTargets = st === 2
+      ? [collar, ...armL.sleeveMeshes, ...armR.sleeveMeshes]
+      : st === 1
+        ? [torso]
+        : st === 3
+          ? [...armL.sleeveMeshes, ...armR.sleeveMeshes]
+          : [torso, ...armL.sleeveMeshes, ...armR.sleeveMeshes];
+    const sleeveTargets = st === 1
+      ? [...armL.sleeveMeshes, ...armR.sleeveMeshes]
+      : st === 3
+        ? [torso]
+        : [];
+
+    return { person: p, spine, head, armL, armR, topTargets, sleeveTargets, bodySy: bt.sy };
   }
 
   function makeDesk(s) {
     const g = new THREE.Group();
-    // Desk & accessories
-    const deskTop = add(g, G.deskTop, M.desk, 0, 0.74, 0);
-    const legMeshes = [];
-    for (const [x, z] of [[-0.65, -0.32], [0.65, -0.32], [-0.65, 0.32], [0.65, 0.32]]) legMeshes.push(add(g, G.leg, M.leg, x, 0.36, z));
-    legMeshes.push(add(g, G.deskCross, M.leg, 0, 0.66, -0.32));
-    legMeshes.push(add(g, G.standBase, M.leg, 0, 0.775, -0.24));
-    legMeshes.push(add(g, G.stand, M.leg, 0, 0.88, -0.25));
-    legMeshes.push(add(g, G.monitor, M.leg, 0, 1.09, -0.24));
-    const screen = add(g, G.screen, M.screenOff, 0, 1.09, -0.222);
+    const swaps = [];
+    // Desk & main monitor
+    addSwap(swaps, g, G.deskTop, M.desk, M.deskDark, 0, 0.74, 0);
+    for (const [x, z] of [[-0.65, -0.32], [0.65, -0.32], [-0.65, 0.32], [0.65, 0.32]]) addSwap(swaps, g, G.leg, M.leg, M.legDark, x, 0.36, z);
+    addSwap(swaps, g, G.deskCross, M.leg, M.legDark, 0, 0.66, -0.32);
+    addSwap(swaps, g, G.standBase, M.leg, M.legDark, 0, 0.775, -0.24);
+    addSwap(swaps, g, G.stand, M.leg, M.legDark, 0, 0.88, -0.25);
+    addSwap(swaps, g, G.monitor, M.leg, M.legDark, 0, 1.09, -0.24);
+    const screens = [add(g, G.screen, M.screenOff, 0, 1.09, -0.222)];
+    let lampBulb = null;
+
     // Keyboard & mouse
-    const kb = add(g, G.keyboard, M.keyboard, -0.02, 0.777, 0.11);
-    const ks = add(g, G.keyStrip, M.keycap, -0.02, 0.788, 0.105);
-    const mp = add(g, G.mousePad, M.mousePad, 0.34, 0.771, 0.12);
-    const mouse = add(g, G.mouse, M.keyboard, 0.34, 0.785, 0.12, 1, 1, 0.65); mouse.rotation.x = Math.PI / 2;
-    const mugMeshes = [], notebookMeshes = [];
-    const propRoll = hash(s.id + 'p') % 3;
-    if (propRoll !== 2) {
-      const mx = propRoll === 0 ? 0.54 : -0.52, mz = propRoll === 0 ? -0.04 : -0.02;
-      mugMeshes.push(add(g, G.mug, M.mug, mx, 0.815, mz));
-      const mh = add(g, G.mugHandle, M.mug, mx + 0.042, 0.815, mz); mh.rotation.z = -Math.PI / 2;
-      mugMeshes.push(mh);
-    }
-    if (propRoll !== 0) {
-      const nb = add(g, G.notebook, M.notebook, -0.48, 0.776, 0.14); nb.rotation.y = 0.12;
-      notebookMeshes.push(nb);
-    }
-    // Ergonomic swivel chair
-    const chair = new THREE.Group(); chair.position.set(0, 0, 0.50); g.add(chair);
-    const chairMeshes = [
-      add(chair, G.chairSeat, M.chair, 0, 0.475, 0),
-      add(chair, G.chairBack, M.chair, 0, 0.79, 0.21),
-    ];
-    const chairMetalMeshes = [
-      add(chair, G.chairSpine, M.chairMetal, 0, 0.59, 0.22),
-      add(chair, G.chairStem, M.chairMetal, 0, 0.24, 0),
-    ];
-    for (let i = 0; i < 5; i++) {
-      const a = (i / 5) * Math.PI * 2;
-      const f = add(chair, G.chairFoot, M.chairMetal, Math.sin(a) * 0.12, 0.03, Math.cos(a) * 0.12);
-      f.rotation.y = a;
-      chairMetalMeshes.push(f);
-    }
-    for (const sx of [-0.255, 0.255]) {
-      chairMetalMeshes.push(add(chair, G.chairArmPost, M.chairMetal, sx, 0.57, 0.02));
-      chairMeshes.push(add(chair, G.chairArm, M.chair, sx, 0.675, 0.0));
-    }
-    const furniture = {
-      desk: [deskTop], leg: legMeshes, chair: chairMeshes, chairMetal: chairMetalMeshes,
-      keyboard: [kb, mouse], keycap: [ks], mousePad: [mp], mug: mugMeshes, notebook: notebookMeshes,
+    addSwap(swaps, g, G.keyboard, M.keyboard, M.keyboardDark, -0.02, 0.777, 0.11);
+    addSwap(swaps, g, G.keyStrip, M.keycap, M.keycapDark, -0.02, 0.788, 0.105);
+    addSwap(swaps, g, G.mousePad, M.mousePad, M.mousePadDark, 0.34, 0.771, 0.12);
+    const mouse = addSwap(swaps, g, G.mouse, M.keyboard, M.keyboardDark, 0.34, 0.785, 0.12, 1, 1, 0.65); mouse.rotation.x = Math.PI / 2;
+
+    // Deterministic desk props in two non-overlapping zones
+    const addDeskMug = (mx, mz) => {
+      addSwap(swaps, g, G.mug, M.mug, M.mugDark, mx, 0.815, mz);
+      const mh = addSwap(swaps, g, G.mugHandle, M.mug, M.mugDark, mx + 0.042, 0.815, mz); mh.rotation.z = -Math.PI / 2;
     };
+    const addDeskPlant = (px, pz) => {
+      addSwap(swaps, g, G.miniPot, M.miniPot, M.miniPotDark, px, 0.81, pz);
+      const lv = addSwap(swaps, g, G.miniLeaves, M.leaves, M.leavesDark, px, 0.89, pz); lv.rotation.y = (px + pz) * 2.1;
+    };
+    const addPhotoFrame = (fx, fz, rotY) => {
+      const pf = new THREE.Group(); pf.position.set(fx, 0.845, fz); pf.rotation.set(-0.18, rotY, 0); g.add(pf);
+      addSwap(swaps, pf, G.photoFrame, M.frameWood, M.frameWoodDark, 0, 0, 0);
+      addSwap(swaps, pf, G.photoInner, M.photoCard, M.photoCardDark, 0, 0, 0.011);
+    };
+    const addBooksStack = (bx, bz, count, seed) => {
+      for (let i = 0; i < count; i++) {
+        const col = BOOK_PALETTE[(seed + i) % BOOK_PALETTE.length];
+        const bk = addSwap(swaps, g, G.book, mat(col, 's', { roughness: 0.82 }), mat(darken(col, 0.38), 's', { roughness: 0.9 }), bx, 0.782 + i * 0.029, bz);
+        bk.rotation.y = (i - 1) * 0.11;
+      }
+    };
+
+    const dp1 = hash(s.id + 'dp1') % 5;
+    if (dp1 === 0) {
+      // Second angled side monitor
+      const m2 = new THREE.Group(); m2.position.set(-0.52, 0, -0.15); m2.rotation.y = 0.42; g.add(m2);
+      addSwap(swaps, m2, G.standBaseSmall, M.leg, M.legDark, 0, 0.774, 0);
+      addSwap(swaps, m2, G.standSmall, M.leg, M.legDark, 0, 0.855, -0.01);
+      addSwap(swaps, m2, G.monitorSmall, M.leg, M.legDark, 0, 1.03, 0);
+      screens.push(add(m2, G.screenSmall, M.screenOff, 0, 1.03, 0.016));
+    } else if (dp1 === 1) {
+      // Desk lamp
+      const lp = new THREE.Group(); lp.position.set(-0.54, 0.768, -0.20); g.add(lp);
+      addSwap(swaps, lp, G.lampBase, M.lampShade, M.lampShadeDark, 0, 0.01, 0);
+      const a1 = addSwap(swaps, lp, G.lampArm, M.chairMetal, M.chairMetalDark, -0.01, 0.13, -0.01); a1.rotation.z = 0.14;
+      const a2 = addSwap(swaps, lp, G.lampArm, M.chairMetal, M.chairMetalDark, 0.03, 0.27, 0.02, 0.85, 0.7, 0.85); a2.rotation.set(0.32, 0, -0.45);
+      const sh = addSwap(swaps, lp, G.lampShade, M.lampShade, M.lampShadeDark, 0.08, 0.30, 0.05); sh.rotation.set(0.25, 0, -0.35);
+      lampBulb = add(lp, G.lampBulb, M.lampGlow, 0.09, 0.26, 0.06); lampBulb.rotation.set(Math.PI / 2 + 0.25, 0, -0.35);
+    } else if (dp1 === 2) {
+      addDeskPlant(-0.54, -0.20);
+    } else if (dp1 === 3) {
+      addPhotoFrame(-0.52, -0.20, 0.35);
+    } else {
+      addBooksStack(-0.52, -0.17, 3, hash(s.id + 'bk'));
+    }
+
+    const dp2 = hash(s.id + 'dp2') % 5;
+    if (dp2 === 0) {
+      addDeskMug(0.55, -0.10);
+    } else if (dp2 === 1) {
+      addDeskMug(0.55, -0.12);
+      const nb = addSwap(swaps, g, G.notebook, M.notebook, M.notebookDark, -0.49, 0.776, 0.15); nb.rotation.y = 0.12;
+    } else if (dp2 === 2) {
+      addDeskPlant(0.55, -0.18);
+      const nb = addSwap(swaps, g, G.notebook, M.notebook, M.notebookDark, -0.49, 0.776, 0.15); nb.rotation.y = -0.10;
+    } else if (dp2 === 3) {
+      addPhotoFrame(0.54, -0.20, -0.38);
+      addDeskMug(0.56, 0.05);
+    } else {
+      addBooksStack(-0.50, 0.14, 2, hash(s.id + 'bk2'));
+      addDeskMug(0.55, -0.10);
+    }
+
+    // Swivel chair with deterministic colour variety
+    const chairCol = CHAIR_PALETTE[hash(s.id + 'ch') % CHAIR_PALETTE.length];
+    addSwivelChair(g, swaps, 0, 0.50, 0, mat(chairCol, 's', { roughness: 0.82 }), mat(darken(chairCol, 0.42), 's', { roughness: 0.9 }));
 
     // Floor indicators (alarm pulse, focus halo, hover halo)
     const ring = add(g, G.ring, M.ring, 0, 0.014, 0.30); ring.rotation.x = -Math.PI / 2; ring.visible = false;
@@ -377,83 +601,32 @@ export function mount(host, api) {
     const hoverRing = add(g, G.focusRing, M.hoverRing, 0, 0.015, 0.30); hoverRing.rotation.x = -Math.PI / 2; hoverRing.visible = false;
 
     // Stylised seated worker (local origin at chair center, faces -Z)
-    const p = new THREE.Group(); p.position.set(0, 0, 0.47); p.scale.setScalar(1.06); g.add(p);
     const oc = outfitColors(s.id, s.vendor);
-    const skinMat = mat(SKIN[hash(s.id + 'sk') % SKIN.length], 's', { roughness: 0.72 });
-    const hairMat = mat(HAIR[hash(s.id + 'hr') % HAIR.length], 's', { roughness: 0.65 });
-    const topMat = mat(oc.top, 's', { roughness: 0.80 });
-    const accentMat = mat(oc.accent, 's', { roughness: 0.78 });
-    const pantsMat = mat(oc.pants, 's', { roughness: 0.85 });
-    const shoeMat = mat(oc.shoe, 's', { roughness: 0.62 });
-
-    // Pelvis, thighs, calves, shoes (grounded on seat & carpet)
-    const pelv = add(p, G.pelvis, pantsMat, 0, 0.505, 0.02); pelv.rotation.z = Math.PI / 2;
-    for (const sx of [-0.092, 0.092]) {
-      const th = add(p, G.thigh, pantsMat, sx, 0.51, -0.14); th.rotation.x = Math.PI / 2;
-      add(p, G.knee, pantsMat, sx, 0.505, -0.30);
-      add(p, G.calf, pantsMat, sx, 0.285, -0.32);
-      const sh = add(p, G.shoe, shoeMat, sx, 0.042, -0.37, 1.0, 0.75, 1.0); sh.rotation.x = Math.PI / 2;
-    }
-
-    // Articulated upper body (spine pivot at waist)
-    const spine = new THREE.Group(); spine.position.set(0, 0.54, 0.01); p.add(spine);
-    const torsoMat = oc.style === 2 ? accentMat : topMat;
-    const sleeveMat = oc.style === 1 ? accentMat : topMat;
-    const innerMat = oc.style === 2 ? topMat : accentMat;
-
-    const torso = add(spine, G.torso, torsoMat, 0, 0, 0, 1.18, 1.0, 0.80);
-    const belt = add(spine, G.belt, shoeMat, 0, 0.025, 0, 1.16, 0.82, 1.0); belt.rotation.x = Math.PI / 2;
-    const collar = add(spine, G.collar, innerMat, 0, 0.448, 0); collar.rotation.x = Math.PI / 2;
-    if (oc.style === 0) {
-      // Soft knit scarf / layered neckline
-      const sc = add(spine, G.scarf, innerMat, 0, 0.435, -0.006, 1.08, 0.92, 1.0); sc.rotation.x = Math.PI / 2 + 0.14;
-    }
-
-    // Neck & head
-    add(spine, G.neck, skinMat, 0, 0.485, 0);
-    const head = new THREE.Group(); head.position.set(0, 0.615, 0); spine.add(head);
-    add(head, G.head, skinMat, 0, 0, 0, 0.94, 1.07, 0.98);
-    add(head, G.ear, skinMat, -0.118, -0.005, 0.008, 0.55, 1.0, 0.85);
-    add(head, G.ear, skinMat, 0.118, -0.005, 0.008, 0.55, 1.0, 0.85);
-    // Clean minimal facial features
-    add(head, G.eye, M.eye, -0.042, 0.012, -0.116);
-    add(head, G.eye, M.eye, 0.042, 0.012, -0.116);
-    add(head, G.brow, hairMat, -0.042, 0.042, -0.116);
-    add(head, G.brow, hairMat, 0.042, 0.042, -0.116);
-    add(head, G.nose, skinMat, 0, -0.016, -0.124, 0.8, 0.9, 0.8);
-
-    // Hair & optional accessories
-    buildHair(head, hairMat, innerMat, hash(s.id + 'hs') % 6);
     const accRoll = hash(s.id + 'ac') % 6;
-    if (accRoll === 0 || accRoll === 3) {
-      // Stylised glasses
-      add(head, G.glassesRim, M.glasses, -0.042, 0.012, -0.124);
-      add(head, G.glassesRim, M.glasses, 0.042, 0.012, -0.124);
-      add(head, G.glassesBridge, M.glasses, 0, 0.016, -0.125);
-    } else if (accRoll === 1) {
-      // Studio headphones
-      add(head, G.hpBand, M.hp, 0, 0.025, 0.005);
-      const cL = add(head, G.hpCup, M.hp, -0.132, 0.0, 0.005); cL.rotation.z = Math.PI / 2;
-      const cR = add(head, G.hpCup, M.hp, 0.132, 0.0, 0.005); cR.rotation.z = Math.PI / 2;
-    }
+    const bodyType = BODY_TYPES[hash(s.id + 'bt') % BODY_TYPES.length];
+    const worker = buildPerson({
+      skin: SKIN[hash(s.id + 'sk') % SKIN.length],
+      hair: HAIR[hash(s.id + 'hr') % HAIR.length],
+      top: oc.top, sleeve: oc.sleeve, accent: oc.accent, pants: oc.pants, shoe: oc.shoe,
+      outfitStyle: oc.style,
+      hairStyle: hash(s.id + 'hs') % 7,
+      hasGlasses: accRoll === 0 || accRoll === 3,
+      hasHeadset: accRoll === 1,
+      bodyType,
+      rolled: (hash(s.id + 'sl') % 2) === 0,
+    });
+    worker.person.position.set(0, 0, 0.47);
+    g.add(worker.person);
 
-    // Articulated arms & hands
-    const rolled = (hash(s.id + 'sl') % 2) === 0;
-    const armL = buildArm('L', sleeveMat, innerMat, skinMat, rolled);
-    const armR = buildArm('R', sleeveMat, innerMat, skinMat, rolled);
-    spine.add(armL.arm); spine.add(armR.arm);
-
-    const badge = new THREE.Sprite(SP.alert); badge.scale.set(0.42, 0.42, 1); badge.position.set(0, 1.62, 0); badge.visible = false; p.add(badge);
+    const badgeY = 1.58 + (worker.bodySy - 1) * 0.5;
+    const badge = new THREE.Sprite(SP.alert); badge.scale.set(0.42, 0.42, 1); badge.position.set(0, badgeY, 0); badge.visible = false; worker.person.add(badge);
     const initPose = { ...(POSES[s.state] || POSES.idle) };
-    const topTargets = oc.style === 2
-      ? [collar, ...armL.sleeveMeshes, ...armR.sleeveMeshes]
-      : oc.style === 1
-        ? [torso]
-        : [torso, ...armL.sleeveMeshes, ...armR.sleeveMeshes];
 
     const d = {
-      id: s.id, group: g, person: p, spine, head, armL, armR, screen, ring, focusRing, hoverRing, badge,
-      topTargets, furniture, outfitStyle: oc.style, pose: initPose, phase: (hash(s.id) % 628) / 100, state: '', vendor: s.vendor, roomKey: null, dark: false, s,
+      id: s.id, group: g, person: worker.person, spine: worker.spine, head: worker.head, armL: worker.armL, armR: worker.armR,
+      screens, lampBulb, ring, focusRing, hoverRing, badge, badgeY,
+      topTargets: worker.topTargets, sleeveTargets: worker.sleeveTargets, swaps,
+      pose: initPose, phase: (hash(s.id) % 628) / 100, state: '', vendor: s.vendor, roomKey: null, dark: false, s,
     };
     g.traverse((o) => { o.userData.deskId = s.id; });
     applyPose(d, initPose);
@@ -472,12 +645,14 @@ export function mount(host, api) {
 
   function applyDeskScreen(d) {
     const st = d.state;
+    const sm = d.dark ? M.screenOff
+      : (st === 'working' || st === 'idle' ? (codeTex[d.vendor] || codeTex.other).mat : st === 'stalled' || st === 'failed' ? M.screenAlarm : M.screenOff);
+    for (let i = 0; i < d.screens.length; i++) d.screens[i].material = sm;
+    if (d.lampBulb) d.lampBulb.material = d.dark ? M.screenOff : M.lampGlow;
     if (d.dark) {
-      d.screen.material = M.screenOff;
       d.ring.visible = false;
       d.badge.visible = false;
     } else {
-      d.screen.material = st === 'working' || st === 'idle' ? (codeTex[d.vendor] || codeTex.other).mat : st === 'stalled' || st === 'failed' ? M.screenAlarm : M.screenOff;
       d.ring.visible = st === 'stalled' || st === 'failed';
       d.badge.visible = st === 'stalled' || st === 'failed' || st === 'idle';
     }
@@ -485,16 +660,10 @@ export function mount(host, api) {
 
   function setDeskDark(d, dark) {
     d.dark = dark;
-    const f = d.furniture;
-    for (const m of f.desk) m.material = dark ? M.deskDark : M.desk;
-    for (const m of f.leg) m.material = dark ? M.legDark : M.leg;
-    for (const m of f.chair) m.material = dark ? M.chairDark : M.chair;
-    for (const m of f.chairMetal) m.material = dark ? M.chairMetalDark : M.chairMetal;
-    for (const m of f.keyboard) m.material = dark ? M.keyboardDark : M.keyboard;
-    for (const m of f.keycap) m.material = dark ? M.keycapDark : M.keycap;
-    for (const m of f.mousePad) m.material = dark ? M.mousePadDark : M.mousePad;
-    for (const m of f.mug) m.material = dark ? M.mugDark : M.mug;
-    for (const m of f.notebook) m.material = dark ? M.notebookDark : M.notebook;
+    for (let i = 0; i < d.swaps.length; i++) {
+      const sw = d.swaps[i];
+      sw[0].material = dark ? sw[2] : sw[1];
+    }
     applyDeskScreen(d);
   }
 
@@ -505,8 +674,10 @@ export function mount(host, api) {
       d.vendor = s.vendor;
       vendorChanged = true;
       const oc = outfitColors(s.id, s.vendor);
-      const m = mat(oc.top, 's', { roughness: 0.80 });
-      for (const mesh of d.topTargets) mesh.material = m;
+      const topM = mat(oc.top, 's', { roughness: 0.80 });
+      const slvM = mat(oc.sleeve, 's', { roughness: 0.80 });
+      for (const mesh of d.topTargets) mesh.material = topM;
+      for (const mesh of d.sleeveTargets) mesh.material = slvM;
     }
     if (d.state === s.state) {
       if (vendorChanged) applyDeskScreen(d);
@@ -518,6 +689,93 @@ export function mount(host, api) {
     d.badge.material = st === 'failed' ? SP.alert : st === 'stalled' ? SP.warn : SP.zz;
     d.badge.scale.setScalar(st === 'idle' ? 0.34 : 0.42);
     applyDeskScreen(d);
+  }
+
+  // ---------------------------------------------------------------- lobby receptionist, waiting guest & empty state
+  function buildLobby(LOBBY, length) {
+    const corr = add(building, G.plane, M.corridor, length / 2, 0.003, 0, length, CORRIDOR, 1); corr.rotation.x = -Math.PI / 2;
+    const lob = add(building, G.plane, M.lobby, LOBBY / 2, 0.004, 0, LOBBY, 9, 1); lob.rotation.x = -Math.PI / 2;
+    // Reception counter & lobby wall
+    add(building, G.box, M.desk, 2.4, 0.43, 0, 0.82, 0.86, 2.6);
+    add(building, G.box, M.leg, 2.81, 0.06, 0, 0.02, 0.12, 2.6);
+    add(building, G.box, M.wall, 0.3, WALL_H / 2, 0, 0.2, WALL_H, 9);
+    const sign = canvasTex(512, 96, (g, w) => { g.fillStyle = '#1d2127'; g.fillRect(0, 0, w, 96); g.fillStyle = '#ece8e0'; g.font = '600 52px "Segoe UI", sans-serif'; g.fillText('Agent Office', 22, 66); g.fillStyle = '#4fc08d'; g.fillRect(w - 46, 38, 18, 18); }, false);
+    const sg = new THREE.Mesh(G.plane, new THREE.MeshBasicMaterial({ map: sign })); sg.userData.own = true; sg.scale.set(3.2, 0.6, 1); sg.position.set(0.42, 0.95, 0); sg.rotation.y = Math.PI / 2; building.add(sg);
+    plant(building, 1.0, 3.6); plant(building, 1.0, -3.6); plant(building, length - 0.6, 0.9);
+
+    // Counter props: small monitor, brass desk bell, mini plant, mug & book (non-interactive)
+    const counterProps = new THREE.Group(); building.add(counterProps);
+    const recMon = new THREE.Group(); recMon.position.set(2.24, 0.86, -0.44); recMon.rotation.y = -Math.PI / 2 + 0.54; counterProps.add(recMon);
+    add(recMon, G.standBaseSmall, M.leg, 0, 0.008, 0);
+    add(recMon, G.standSmall, M.leg, 0, 0.088, -0.01);
+    add(recMon, G.monitorSmall, M.leg, 0, 0.255, 0);
+    const recScreen = add(recMon, G.screenSmall, M.recScreen, 0, 0.255, 0.016);
+    // Desk bell on visitor side of counter
+    add(counterProps, G.bellBase, M.leg, 2.64, 0.868, 0.34);
+    add(counterProps, G.bellDome, M.bellBrass, 2.64, 0.875, 0.34);
+    add(counterProps, G.bellBtn, M.bellBrass, 2.64, 0.935, 0.34);
+    // Small plant on counter
+    add(counterProps, G.miniPot, M.miniPot, 2.56, 0.902, -0.98);
+    add(counterProps, G.miniLeaves, M.leaves, 2.56, 0.982, -0.98);
+    // Mug on counter (shown while active; hidden while receptionist holds it during empty state)
+    const counterMug = new THREE.Group(); counterMug.position.set(2.20, 0.86, 0.42); counterProps.add(counterMug);
+    add(counterMug, G.mug, M.mug, 0, 0.048, 0);
+    const cmh = add(counterMug, G.mugHandle, M.mug, 0.042, 0.048, 0); cmh.rotation.z = -Math.PI / 2;
+    // Open book on counter (shown while empty / reading)
+    const counterBook = new THREE.Group(); counterBook.position.set(2.14, 0.872, 0.04); counterBook.rotation.y = Math.PI / 2; counterProps.add(counterBook);
+    const pL = add(counterBook, G.notebook, M.notebook, -0.09, 0.004, 0, 0.9, 0.8, 0.9); pL.rotation.z = 0.08;
+    const pR = add(counterBook, G.notebook, M.notebook, 0.09, 0.004, 0, 0.9, 0.8, 0.9); pR.rotation.z = -0.08;
+    counterBook.visible = false;
+    counterProps.traverse((o) => { o.userData.noHit = true; });
+
+    // Receptionist chair & seated character behind counter (neutral colours, not an agent, not clickable)
+    const recChair = addSwivelChair(building, null, 1.46, 0, -Math.PI / 2, M.chair, M.chairDark);
+    recChair.traverse((o) => { o.userData.noHit = true; });
+    const rec = buildPerson({
+      skin: SKIN[1], hair: HAIR[0], top: 0x4b535e, sleeve: 0x4b535e, accent: 0xeae4d8, pants: 0x2c323b, shoe: 0x22252b,
+      outfitStyle: 0, hairStyle: 4, hasGlasses: true, hasHeadset: false, bodyType: BODY_TYPES[0], rolled: false,
+    });
+    rec.person.position.set(1.50, 0, 0);
+    rec.person.rotation.y = -Math.PI / 2;
+    // Hand-held coffee mug attached to right hand for the empty-office coffee break
+    const handMug = new THREE.Group(); handMug.position.set(0, -0.055, -0.035); handMug.rotation.x = Math.PI / 2; rec.armR.hand.add(handMug);
+    add(handMug, G.mug, M.mug, 0, 0, 0, 0.9, 0.9, 0.9);
+    const hmh = add(handMug, G.mugHandle, M.mug, 0.038, 0, 0, 0.9, 0.9, 0.9); hmh.rotation.z = -Math.PI / 2;
+    handMug.visible = false;
+    rec.person.traverse((o) => { o.userData.noHit = true; });
+    building.add(rec.person);
+
+    // Lobby sofa & waiting visitor (sitting, idle, not an agent, not clickable)
+    add(building, G.box, M.chair, 4.6, 0.25, 3.4, 2.0, 0.5, 0.8);
+    add(building, G.box, M.chair, 4.6, 0.6, 3.75, 2.0, 0.6, 0.15);
+    const visitor = buildPerson({
+      skin: SKIN[2], hair: HAIR[1], top: 0x67655e, sleeve: 0x585650, accent: 0xe3dcd0, pants: 0x353b45, shoe: 0x4e392a,
+      outfitStyle: 1, hairStyle: 0, hasGlasses: false, hasHeadset: false, bodyType: BODY_TYPES[2], rolled: true,
+    });
+    visitor.person.position.set(4.25, 0, 3.35);
+    visitor.person.rotation.y = 0.08;
+    visitor.person.traverse((o) => { o.userData.noHit = true; });
+    building.add(visitor.person);
+
+    applyPose(rec, isEmpty ? REC_EMPTY_POSE : REC_ACTIVE_POSE);
+    applyPose(visitor, VISITOR_POSE);
+    lobbyActors = { rec, recScreen, handMug, counterMug, counterBook, visitor };
+    syncLobbyEmpty();
+  }
+
+  function syncLobbyEmpty() {
+    if (!lobbyActors) return;
+    lobbyActors.handMug.visible = isEmpty;
+    lobbyActors.counterMug.visible = !isEmpty;
+    lobbyActors.counterBook.visible = isEmpty;
+    lobbyActors.recScreen.material = isEmpty ? M.recScreenDim : M.recScreen;
+    applyPose(lobbyActors.rec, isEmpty ? REC_EMPTY_POSE : REC_ACTIVE_POSE);
+  }
+
+  function setEmptyState(quiet) {
+    isEmpty = quiet;
+    $('.st-empty').hidden = !quiet;
+    syncLobbyEmpty();
   }
 
   // ---------------------------------------------------------------- who gets a desk, and the floor plan
@@ -537,9 +795,12 @@ export function mount(host, api) {
     }
     $('.st-signs').innerHTML = '';
     rooms = [];
+    lobbyActors = null;
   }
+  let hasFitted = false;
   function layout(list, state) {
-    const firstLayout = rooms.length === 0;
+    const firstLayout = !hasFitted;
+    hasFitted = true;
     clearBuilding();
     const byWs = new Map();
     for (const s of list) { const k = s.workspace || '~'; if (!byWs.has(k)) byWs.set(k, []); byWs.get(k).push(s); }
@@ -554,7 +815,7 @@ export function mount(host, api) {
       const w = Math.max(6.2, Math.max(podCols * 2.7, leads.length * 2.0) + 1.8);
       const d = Math.max(ROOM_D_MIN, 3.0 + podRows * 3.3 + 2.4);
       const ws = state.workspaces.find((x) => x.id === key);
-      return { key, arr, leads, team, podCols, w, d, name: key === '~' ? '?' : (ws ? ws.name : key), carpet: CARPET[i % CARPET.length], branches: ws ? ws.branches.filter((b) => b !== 'HEAD') : [] };
+      return { idx: i, key, arr, leads, team, podCols, w, d, name: key === '~' ? '?' : (ws ? ws.name : key), carpet: CARPET[i % CARPET.length], branches: ws ? ws.branches.filter((b) => b !== 'HEAD') : [] };
     });
     // lobby at the west end, offices on both sides of the corridor, filling whichever side is shorter
     const LOBBY = 6.5;
@@ -565,14 +826,7 @@ export function mount(host, api) {
       if (north) xN += pl.w + 0.3; else xS += pl.w + 0.3;
     }
     const length = Math.max(xN, xS, LOBBY + 8);
-    const corr = add(building, G.plane, M.corridor, length / 2, 0.003, 0, length, CORRIDOR, 1); corr.rotation.x = -Math.PI / 2;
-    const lob = add(building, G.plane, M.lobby, LOBBY / 2, 0.004, 0, LOBBY, 9, 1); lob.rotation.x = -Math.PI / 2;
-    add(building, G.box, M.desk, 2.4, 0.5, 0, 0.8, 1.0, 2.6);                     // reception counter
-    add(building, G.box, M.wall, 0.3, WALL_H / 2, 0, 0.2, WALL_H, 9);               // lobby wall
-    const sign = canvasTex(512, 96, (g, w) => { g.fillStyle = '#1d2127'; g.fillRect(0, 0, w, 96); g.fillStyle = '#ece8e0'; g.font = '600 52px "Segoe UI", sans-serif'; g.fillText('Agent Office', 22, 66); g.fillStyle = '#4fc08d'; g.fillRect(w - 46, 38, 18, 18); }, false);
-    const sg = new THREE.Mesh(G.plane, new THREE.MeshBasicMaterial({ map: sign })); sg.userData.own = true; sg.scale.set(3.2, 0.6, 1); sg.position.set(0.42, 0.95, 0); sg.rotation.y = Math.PI / 2; building.add(sg);
-    plant(building, 1.0, 3.6); plant(building, 1.0, -3.6); plant(building, length - 0.6, 0.9);
-    add(building, G.box, M.chair, 4.6, 0.25, 3.4, 2.0, 0.5, 0.8); add(building, G.box, M.chair, 4.6, 0.6, 3.75, 2.0, 0.6, 0.15);  // sofa
+    buildLobby(LOBBY, length);
     for (const pl of plans) buildRoom(pl);
     world.updateMatrixWorld(true);
     if (firstLayout || focusMode === 'overview') fit(firstLayout);
@@ -593,11 +847,10 @@ export function mount(host, api) {
     if (room.active === active) return false;
     room.active = active;
     room.floor.material = active ? mat(room.carpet, 's', { roughness: 0.94 }) : mat(darken(room.carpet, 0.34), 's', { roughness: 0.96 });
-    for (const m of room.walls) m.material = active ? M.wall : M.wallDark;
-    room.trim.material = active ? M.trim : M.trimDark;
-    for (const m of room.glasses) m.material = active ? M.glass : M.glassDark;
-    for (const m of room.pots) m.material = active ? M.pot : M.potDark;
-    for (const m of room.leaves) m.material = active ? M.leaves : M.leavesDark;
+    for (let i = 0; i < room.swaps.length; i++) {
+      const sw = room.swaps[i];
+      sw[0].material = active ? sw[1] : sw[2];
+    }
     room.board.material.color.setHex(active ? 0xffffff : 0x4b515a);
     room.glow.visible = active;
     for (const s of room.arr) {
@@ -609,8 +862,8 @@ export function mount(host, api) {
     room.el.tabIndex = active ? 0 : -1;
     if (!active) {
       room.border.visible = false;
-      if (hoveredRoom === room) { hoveredRoom = null; $('.st-tip').hidden = true; renderer.domElement.style.cursor = 'default'; }
-      if (hovered && hovered.roomKey === room.key) { hovered.hoverRing.visible = false; hovered = null; $('.st-tip').hidden = true; renderer.domElement.style.cursor = 'default'; }
+      if (hoveredRoom === room) { hoveredRoom = null; tipEl.hidden = true; renderer.domElement.style.cursor = 'default'; }
+      if (hovered && hovered.roomKey === room.key) { hovered.hoverRing.visible = false; hovered = null; tipEl.hidden = true; renderer.domElement.style.cursor = 'default'; }
     }
     return true;
   }
@@ -622,19 +875,16 @@ export function mount(host, api) {
     g.rotation.y = pl.side < 0 ? Math.PI : 0;
     building.add(g);
     const W = pl.w, D = pl.d;
+    const swaps = [];
     const floor = add(g, G.plane, mat(pl.carpet, 's', { roughness: 0.94 }), W / 2, 0.006, D / 2, W, D, 1); floor.rotation.x = -Math.PI / 2;
-    const walls = [
-      add(g, G.box, M.wall, W / 2, WALL_H / 2, D, W, WALL_H, 0.12),
-      add(g, G.box, M.wall, 0, WALL_H / 2, D / 2, 0.12, WALL_H, D),
-      add(g, G.box, M.wall, W, WALL_H / 2, D / 2, 0.12, WALL_H, D),
-    ];
+    addSwap(swaps, g, G.box, M.wall, M.wallDark, W / 2, WALL_H / 2, D, W, WALL_H, 0.12);
+    addSwap(swaps, g, G.box, M.wall, M.wallDark, 0, WALL_H / 2, D / 2, 0.12, WALL_H, D);
+    addSwap(swaps, g, G.box, M.wall, M.wallDark, W, WALL_H / 2, D / 2, 0.12, WALL_H, D);
     const door = 1.3, seg = (W - door) / 2;
-    const glasses = [
-      add(g, G.box, M.glass, seg / 2, WALL_H / 2, 0, seg, WALL_H, 0.05),
-      add(g, G.box, M.glass, W - seg / 2, WALL_H / 2, 0, seg, WALL_H, 0.05),
-    ];
-    for (const gl of glasses) gl.userData.isGlass = true;
-    const trim = add(g, G.box, M.trim, W / 2, WALL_H + 0.02, 0, W, 0.05, 0.08);
+    const gl1 = addSwap(swaps, g, G.box, M.glass, M.glassDark, seg / 2, WALL_H / 2, 0, seg, WALL_H, 0.05);
+    const gl2 = addSwap(swaps, g, G.box, M.glass, M.glassDark, W - seg / 2, WALL_H / 2, 0, seg, WALL_H, 0.05);
+    gl1.userData.isGlass = true; gl2.userData.isGlass = true;
+    addSwap(swaps, g, G.box, M.trim, M.trimDark, W / 2, WALL_H + 0.02, 0, W, 0.05, 0.08);
     // Warm unlit ceiling light wash + wall-top light strips shown while the office is active
     const glow = new THREE.Group();
     const ceilWash = add(glow, G.plane, M.ceilGlow, W / 2, WALL_H + 0.01, D / 2, W - 0.16, D - 0.16, 1); ceilWash.rotation.x = -Math.PI / 2;
@@ -652,8 +902,32 @@ export function mount(host, api) {
     border.visible = false;
     g.add(border);
 
-    const p1 = plant(g, 0.5, D - 0.5), p2 = plant(g, W - 0.5, 0.6);
-    const pots = [p1.pot, p2.pot], leaves = [p1.leaves, p2.leaves];
+    // Distinct office props picked by office index, kept strictly inside walls and clear of desks & doors
+    const style = pl.idx % 5;
+    const sofaCol = SOFA_PALETTE[pl.idx % SOFA_PALETTE.length];
+    const stoolCol = CHAIR_PALETTE[pl.idx % CHAIR_PALETTE.length];
+    if (style === 0) {
+      plant(g, 0.50, D - 0.50, swaps);
+      plant(g, W - 0.50, 0.58, swaps);
+      addBookshelf(g, swaps, 0.22, D * 0.5, -Math.PI / 2, pl.idx);
+    } else if (style === 1) {
+      addSofaCorner(g, swaps, 0.95, 0.42, 0, sofaCol);
+      addWaterCooler(g, swaps, W - 0.48, D - 0.48, 0);
+      plant(g, 0.50, D - 0.50, swaps);
+    } else if (style === 2) {
+      addMeetingTable(g, swaps, W - 0.95, 0.60, stoolCol);
+      addBookshelf(g, swaps, W - 0.22, D * 0.5, Math.PI / 2, pl.idx + 2);
+      plant(g, 0.50, D - 0.50, swaps);
+    } else if (style === 3) {
+      addSofaCorner(g, swaps, W - 0.95, 0.42, 0, sofaCol);
+      addWaterCooler(g, swaps, 0.48, D - 0.48, 0);
+      plant(g, 0.50, 0.58, swaps);
+    } else {
+      addMeetingTable(g, swaps, 0.95, 0.60, stoolCol);
+      addBookshelf(g, swaps, W - 0.22, D * 0.5, Math.PI / 2, pl.idx + 1);
+      addWaterCooler(g, swaps, W - 0.48, D - 0.48, 0);
+    }
+
     const board = whiteboard(g, W / 2, 0.9, D - 0.08, Math.PI, pl.name, pl.branches.length ? pl.branches : pl.arr.map((s) => s.label || s.name));
     const place = (s, x, z, rotY) => {
       const d0 = desks.get(s.id); if (!d0) return;
@@ -680,7 +954,7 @@ export function mount(host, api) {
     const center = g.localToWorld(new THREE.Vector3(W / 2, 0, D / 2));
     const room = {
       key: pl.key, name: pl.name, group: g, el, door: doorWorld, center, w: W, d: D, side: pl.side, size: Math.max(W, D),
-      carpet: pl.carpet, floor, walls, trim, glasses, pots, leaves, board, glow, border, active: null, arr: pl.arr,
+      carpet: pl.carpet, floor, swaps, board, glow, border, active: null, arr: pl.arr,
     };
     el.onclick = () => { if (room.active) focusRoom(room.key); };
     rooms.push(room);
@@ -728,6 +1002,7 @@ export function mount(host, api) {
     world.updateMatrixWorld(true);
     let activeChanged = false;
     for (const r of rooms) if (syncRoomActive(r)) activeChanged = true;
+    setEmptyState(!list.some((s) => ACTIVE_STATES.has(s.state)));
     buildLinks(list);
     for (const r of rooms) signText(r);
     if (selected && (!desks.has(selected) || desks.get(selected).dark)) closeCard(false);
@@ -807,6 +1082,11 @@ export function mount(host, api) {
     if (focusMode === 'overview') { bar.hidden = true; return; }
     const room = rooms.find((r) => r.key === focusedRoomKey);
     const d = selected ? desks.get(selected) : null;
+    const backBtn = $('.st-back');
+    const backHtml = focusMode === 'agent' && room
+      ? '← ' + esc(room.name) + ' <kbd>Esc</kbd>'
+      : '← ' + esc(api.t('studio.overview')) + ' <kbd>Esc</kbd>';
+    if (backBtn._h !== backHtml) { backBtn.innerHTML = backHtml; backBtn._h = backHtml; }
     let crumb = '';
     if (room) {
       crumb += '<button class="st-crumb-room" data-room="' + esc(room.key) + '">' + esc(room.name) + '</button>';
@@ -819,7 +1099,7 @@ export function mount(host, api) {
     bar.hidden = false;
   }
   $('.st-focus').addEventListener('click', (e) => {
-    if (e.target.closest('[data-act="overview"]')) { focusOverview(false); return; }
+    if (e.target.closest('[data-act="back"]')) { onEscape(); return; }
     const r = e.target.closest('[data-room]'); if (r) focusRoom(r.dataset.room);
   });
 
@@ -924,10 +1204,12 @@ export function mount(host, api) {
     selected = null;
     $('.st-card').hidden = true;
     clearTimeout(feedTimer);
-    if (pullBackToRoom && focusMode === 'agent' && focusedRoomKey) {
-      focusRoom(focusedRoomKey);
+    const room = focusedRoomKey ? rooms.find((r) => r.key === focusedRoomKey && r.active) : null;
+    if (pullBackToRoom && focusMode === 'agent') {
+      if (room) focusRoom(room.key);
+      else focusOverview(false);
     } else {
-      if (focusMode === 'agent') focusMode = focusedRoomKey ? 'room' : 'overview';
+      if (focusMode === 'agent') focusMode = room ? 'room' : 'overview';
       syncFocusVisuals();
     }
   }
@@ -1021,6 +1303,7 @@ export function mount(host, api) {
   }
 
   const el = renderer.domElement;
+  const vPanF = new THREE.Vector3(), vPanS = new THREE.Vector3();
   let drag = null;
   el.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY, moved: false, pan: e.button === 2 || e.shiftKey }; el.setPointerCapture(e.pointerId); fly = null; });
   el.addEventListener('pointermove', (e) => {
@@ -1028,8 +1311,10 @@ export function mount(host, api) {
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
     if (drag.pan) {
-      const k = orbit.radius * 0.0016, f = new THREE.Vector3(Math.sin(orbit.theta), 0, Math.cos(orbit.theta)), side = new THREE.Vector3(f.z, 0, -f.x);
-      orbit.target.addScaledVector(side, -dx * k).addScaledVector(f, -dy * k);
+      const k = orbit.radius * 0.0016;
+      vPanF.set(Math.sin(orbit.theta), 0, Math.cos(orbit.theta));
+      vPanS.set(vPanF.z, 0, -vPanF.x);
+      orbit.target.addScaledVector(vPanS, -dx * k).addScaledVector(vPanF, -dy * k);
     } else { orbit.theta -= dx * 0.005; orbit.phi -= dy * 0.005; }
     drag.x = e.clientX; drag.y = e.clientY; placeCamera(); wake();
   });
@@ -1111,23 +1396,23 @@ export function mount(host, api) {
       rm.border.material = isF ? M.roomFocus : M.roomHover;
     }
     el.style.cursor = (d || room) ? 'pointer' : 'default';
-    const tip = $('.st-tip');
     if (d) {
-      tip.textContent = (d.s.label || d.s.name) + ': ' + api.t('state.' + d.s.state);
-      tip.hidden = false;
+      tipEl.textContent = (d.s.label || d.s.name) + ': ' + api.t('state.' + d.s.state);
+      tipEl.hidden = false;
     } else if (room && room.key !== focusedRoomKey) {
-      tip.textContent = room.name + ' — ' + api.t('studio.clickRoom');
-      tip.hidden = false;
+      tipEl.textContent = room.name + ' — ' + api.t('studio.clickRoom');
+      tipEl.hidden = false;
     } else {
-      tip.hidden = true;
+      tipEl.hidden = true;
     }
     wake();
   }
 
   // ---------------------------------------------------------------- frame loop, on demand
-  let raf = 0, lastFrame = 0, idleUntil = 0, disposed = false, prevTs = 0;
+  let raf = 0, lastFrame = 0, idleUntil = 0, disposed = false, prevTs = 0, viewW = 1, viewH = 1;
   const v = new THREE.Vector3();
   const poseKeys = Object.keys(POSES.working);
+  const targetPose = { ...POSES.working };
   function wake() { idleUntil = performance.now() + 500; if (!raf && !disposed) raf = requestAnimationFrame(frame); }
   function frame(ts) {
     raf = 0;
@@ -1150,55 +1435,55 @@ export function mount(host, api) {
         if (k >= 1) { const next = fly.onDone; fly = null; if (next) next(); }
       }
       if (autoOrbit) { orbit.theta += dt * 0.08; placeCamera(); }
-      let alarm = false;
+      let alarm = false, hasCodeScroll = false;
       for (const d of desks.values()) {
+        if (d.dark || !d.person.visible) continue;
         const base = POSES[d.state] || POSES.idle;
         const ph = d.phase;
-        // Blend current pose smoothly toward the target state pose + organic motion
+        // Blend current pose smoothly toward the target state pose + organic motion (zero allocations)
         let maxDiff = 0;
-        const target = { ...base };
+        for (let i = 0; i < poseKeys.length; i++) { const k = poseKeys[i]; targetPose[k] = base[k]; }
         if (d.state === 'working') {
-          moving = true;
+          moving = true; hasCodeScroll = true;
           const burst = 0.55 + 0.45 * Math.sin(t * 1.4 + ph * 2.1);
           const typeL = Math.sin(t * 11.5 + ph) * 0.09 * burst;
           const typeR = Math.sin(t * 12.2 + ph + 1.9) * 0.09 * burst;
           const mouseShift = Math.max(0, Math.sin(t * 0.55 + ph) - 0.72) * 0.7;
-          target.spineX += Math.sin(t * 2.1 + ph) * 0.015;
-          target.headY = Math.sin(t * 0.85 + ph) * 0.16;
-          target.headX += Math.sin(t * 0.42 + ph * 1.7) * 0.05;
-          target.lArmX += typeL * 0.35;
-          target.lElbX += typeL;
-          target.rArmX += typeR * 0.35;
-          target.rElbX += typeR * (1 - mouseShift);
-          target.rElbZ -= mouseShift * 0.25;
+          targetPose.spineX += Math.sin(t * 2.1 + ph) * 0.015;
+          targetPose.headY = Math.sin(t * 0.85 + ph) * 0.16;
+          targetPose.headX += Math.sin(t * 0.42 + ph * 1.7) * 0.05;
+          targetPose.lArmX += typeL * 0.35;
+          targetPose.lElbX += typeL;
+          targetPose.rArmX += typeR * 0.35;
+          targetPose.rElbX += typeR * (1 - mouseShift);
+          targetPose.rElbZ -= mouseShift * 0.25;
           d.armL.hand.rotation.x = typeL * 1.4;
           d.armR.hand.rotation.x = typeR * 1.4 * (1 - mouseShift);
         } else if (d.state === 'idle') {
-          moving = true;
-          target.spineX += Math.sin(t * 1.3 + ph) * 0.016;
-          target.headY = Math.sin(t * 0.45 + ph) * 0.26;
-          target.headZ = Math.sin(t * 0.35 + ph) * 0.05;
+          moving = true; hasCodeScroll = true;
+          targetPose.spineX += Math.sin(t * 1.3 + ph) * 0.016;
+          targetPose.headY = Math.sin(t * 0.45 + ph) * 0.26;
+          targetPose.headZ = Math.sin(t * 0.35 + ph) * 0.05;
           d.armL.hand.rotation.x = 0; d.armR.hand.rotation.x = 0;
-          d.badge.position.y = 1.60 + Math.sin(t * 1.5 + ph) * 0.045;
+          d.badge.position.y = d.badgeY + 0.02 + Math.sin(t * 1.5 + ph) * 0.045;
         } else if (d.state === 'stalled') {
           alarm = true;
-          target.spineX += Math.sin(t * 1.1 + ph) * 0.018;
-          target.headZ += Math.sin(t * 0.9 + ph) * 0.04;
-          target.headY += Math.sin(t * 0.65 + ph) * 0.08;
+          targetPose.spineX += Math.sin(t * 1.1 + ph) * 0.018;
+          targetPose.headZ += Math.sin(t * 0.9 + ph) * 0.04;
+          targetPose.headY += Math.sin(t * 0.65 + ph) * 0.08;
           d.armL.hand.rotation.x = 0; d.armR.hand.rotation.x = 0.25;
-          d.badge.position.y = 1.64 + Math.sin(t * 4 + ph) * 0.055;
+          d.badge.position.y = d.badgeY + 0.06 + Math.sin(t * 4 + ph) * 0.055;
           d.ring.scale.setScalar(1 + ((t * 0.8 + ph) % 1) * 0.48);
         } else if (d.state === 'failed') {
-          if (!d.dark) {
-            alarm = true;
-            target.spineX += Math.sin(t * 1.4 + ph) * 0.022;
-            d.armL.hand.rotation.x = 0.2; d.armR.hand.rotation.x = 0.2;
-            d.badge.position.y = 1.58 + Math.sin(t * 4 + ph) * 0.055;
-            d.ring.scale.setScalar(1 + ((t * 0.8 + ph) % 1) * 0.48);
-          }
+          alarm = true;
+          targetPose.spineX += Math.sin(t * 1.4 + ph) * 0.022;
+          d.armL.hand.rotation.x = 0.2; d.armR.hand.rotation.x = 0.2;
+          d.badge.position.y = d.badgeY + Math.sin(t * 4 + ph) * 0.055;
+          d.ring.scale.setScalar(1 + ((t * 0.8 + ph) % 1) * 0.48);
         }
-        for (const k of poseKeys) {
-          const diff = target[k] - d.pose[k];
+        for (let i = 0; i < poseKeys.length; i++) {
+          const k = poseKeys[i];
+          const diff = targetPose[k] - d.pose[k];
           if (Math.abs(diff) > maxDiff) maxDiff = Math.abs(diff);
           d.pose[k] += diff * damp;
         }
@@ -1206,23 +1491,48 @@ export function mount(host, api) {
         applyPose(d, d.pose);
       }
       if (alarm) { moving = true; const p = 0.5 + 0.5 * Math.sin(t * 5); M.screenAlarm.color.setRGB(0.55 + 0.4 * p, 0.16 + 0.1 * p, 0.14); M.ring.opacity = 0.25 + 0.35 * p; }
-      for (const c of Object.values(codeTex)) c.tex.offset.y -= dt * 0.12;
-      for (const l of links) if (l.packet) { l.t = (l.t + dt * 0.45) % 1; l.packet.position.copy(l.curve.getPoint(l.t)); }
+      if (hasCodeScroll) {
+        for (let i = 0; i < codeTexList.length; i++) codeTexList[i].tex.offset.y -= dt * 0.12;
+      }
+      for (let i = 0; i < links.length; i++) {
+        const l = links[i];
+        if (l.packet) { moving = true; l.t = (l.t + dt * 0.45) % 1; l.curve.getPoint(l.t, l.packet.position); }
+      }
+      // Lobby idle animation piggybacks only while the frame loop is already active (never sets moving = true)
+      if (moving && lobbyActors) {
+        const rec = lobbyActors.rec;
+        if (isEmpty) {
+          rec.spine.rotation.x = REC_EMPTY_POSE.spineX + Math.sin(t * 1.1) * 0.012;
+          rec.head.rotation.y = REC_EMPTY_POSE.headY + Math.sin(t * 0.45) * 0.08;
+          rec.armR.elbow.rotation.x = REC_EMPTY_POSE.rElbX + Math.sin(t * 0.65) * 0.06;
+        } else {
+          const burst = Math.max(0, Math.sin(t * 0.65) - 0.35);
+          const tapL = Math.sin(t * 9.5) * 0.07 * burst;
+          const tapR = Math.sin(t * 10.2 + 1.4) * 0.07 * burst;
+          rec.spine.rotation.x = REC_ACTIVE_POSE.spineX + Math.sin(t * 1.5) * 0.012;
+          rec.head.rotation.y = REC_ACTIVE_POSE.headY + Math.sin(t * 0.55) * 0.22;
+          rec.armL.elbow.rotation.x = REC_ACTIVE_POSE.lElbX + tapL;
+          rec.armR.elbow.rotation.x = REC_ACTIVE_POSE.rElbX + tapR;
+        }
+        const vis = lobbyActors.visitor;
+        vis.spine.rotation.x = VISITOR_POSE.spineX + Math.sin(t * 1.05 + 1.2) * 0.012;
+        vis.head.rotation.y = VISITOR_POSE.headY + Math.sin(t * 0.35 + 1.2) * 0.16;
+      }
       renderer.render(scene, camera);
       // DOM: door signs and the hover tip follow the scene
-      const r = el.getBoundingClientRect();
-      for (const room of rooms) {
+      for (let i = 0; i < rooms.length; i++) {
+        const room = rooms[i];
         v.copy(room.door).project(camera);
         const vis = v.z < 1 && Math.abs(v.x) < 1.2 && Math.abs(v.y) < 1.2;
         room.el.style.display = vis ? '' : 'none';
-        if (vis) room.el.style.transform = 'translate(' + (((v.x + 1) / 2) * r.width).toFixed(1) + 'px,' + (((1 - v.y) / 2) * r.height).toFixed(1) + 'px) translate(-50%,-100%)';
+        if (vis) room.el.style.transform = 'translate(' + (((v.x + 1) / 2) * viewW).toFixed(1) + 'px,' + (((1 - v.y) / 2) * viewH).toFixed(1) + 'px) translate(-50%,-100%)';
       }
       if (hovered) {
         hovered.group.getWorldPosition(v); v.y += 1.9; v.project(camera);
-        const tip = $('.st-tip'); tip.style.left = ((v.x + 1) / 2) * r.width + 'px'; tip.style.top = ((1 - v.y) / 2) * r.height + 'px';
+        tipEl.style.left = ((v.x + 1) / 2) * viewW + 'px'; tipEl.style.top = ((1 - v.y) / 2) * viewH + 'px';
       } else if (hoveredRoom && hoveredRoom.key !== focusedRoomKey) {
         v.copy(hoveredRoom.center); v.y += 1.5; v.project(camera);
-        const tip = $('.st-tip'); tip.style.left = ((v.x + 1) / 2) * r.width + 'px'; tip.style.top = ((1 - v.y) / 2) * r.height + 'px';
+        tipEl.style.left = ((v.x + 1) / 2) * viewW + 'px'; tipEl.style.top = ((1 - v.y) / 2) * viewH + 'px';
       }
     } else moving = true;
     if (moving || ts < idleUntil) raf = requestAnimationFrame(frame);
@@ -1231,23 +1541,31 @@ export function mount(host, api) {
   function relabel() {
     $('.st-panel').setAttribute('aria-label', api.t('studio.agents'));
     $('.st-h').textContent = api.t('studio.agents');
-    $('.st-focus [data-act="overview"]').innerHTML = '← ' + esc(api.t('studio.overview')) + ' <kbd>Esc</kbd>';
+    $('.st-empty-t').textContent = api.t('studio.emptyTitle');
+    $('.st-empty-b').textContent = api.t('studio.emptyBody');
+    $('.st-back')._h = null;
     $('.st-bar [data-act="overview"]').textContent = api.t('studio.overview');
     $('[data-act="orbit"]').textContent = api.t('studio.orbit');
     $('.st-hint').textContent = api.t('studio.hint');
     $('.st-list')._h = null; $('.st-toasts')._h = null; $('.st-card')._h = null; $('.st-crumb')._h = null;
     for (const r of rooms) r.el._h = null;
+    renderFocusBar();
     if (lastState) update(lastState);
   }
   function onEscape() {
-    if (focusMode !== 'overview' || selected || autoOrbit) {
+    if (selected || focusMode === 'agent') {
+      closeCard(true);
+    } else if (focusMode === 'room') {
       focusOverview(false);
+    } else if (autoOrbit) {
+      stopOrbit();
     } else {
       fit(false);
     }
   }
   function resize() {
     const w = host.clientWidth || 1, h = host.clientHeight || 1;
+    viewW = w; viewH = h;
     renderer.setSize(w, h, false); renderer.domElement.style.width = w + 'px'; renderer.domElement.style.height = h + 'px';
     camera.aspect = w / h; camera.updateProjectionMatrix(); wake();
   }
@@ -1260,6 +1578,7 @@ export function mount(host, api) {
     disposed = true; cancelAnimationFrame(raf); ro.disconnect(); clearTimeout(feedTimer);
     document.removeEventListener('visibilitychange', onVis);
     clearBuilding();
+    desks.clear();
     for (const l of links) l.line.geometry.dispose();
     for (const g of Object.values(G)) g.dispose();
     for (const m of mats.values()) m.dispose();

@@ -69,13 +69,21 @@ function resolveWorkspace(dir) {
 
 // Folders that belong to the agent tools themselves, never to the work.
 const os = require('os');
-const INTERNAL = ['.gemini', '.claude', '.codex', '.cursor', 'AppData'].map((d) => path.join(os.homedir(), d).toLowerCase());
-const isInternal = (p) => INTERNAL.some((d) => p.toLowerCase().startsWith(d));
+const INTERNAL_DIRS = ['.gemini', '.claude', '.codex', '.cursor', 'AppData'];
+function internalPrefixes() {
+  const home = os.homedir();
+  return INTERNAL_DIRS.map((d) => path.join(home, d).toLowerCase());
+}
 
 // Picks the most likely working folder from a list of absolute paths a session touched.
 // Paths may carry trailing text (they come from free-form tool arguments), so each is shortened to the
 // longest prefix that exists. Folders inside a git repository count five times as much as loose folders.
 function guessDir(paths) {
+  const internal = internalPrefixes();
+  const isInternal = (p) => {
+    const lp = (process.platform === 'win32' ? p.replace(/\//g, '\\') : p).toLowerCase();
+    return internal.some((d) => lp.startsWith(d));
+  };
   const counts = new Map(), done = new Map();
   for (let p of paths) {
     if (!p || !/^([a-zA-Z]:[\\/]|\/)/.test(p)) continue;
