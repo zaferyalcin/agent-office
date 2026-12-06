@@ -8,11 +8,19 @@
   const ACTIVE = new Set(['working', 'idle', 'stalled']);
   const STATE_ORDER = { working: 0, idle: 1, stalled: 2, failed: 3, done: 4 };
 
+  function loadSet(key) {
+    try { const v = JSON.parse(localStorage.getItem(key) || '[]'); return new Set(Array.isArray(v) ? v : []); }
+    catch (e) { return new Set(); }
+  }
+  function saveSet(key, set) {
+    try { localStorage.setItem(key, JSON.stringify([...set])); } catch (e) { /* storage blocked */ }
+  }
   const S = {
     data: null, lastOk: 0, error: false, paused: false, view: 'office',
     hours: +(localStorage.getItem('ao.hours') || 24), showDone: localStorage.getItem('ao.done') === '1',
-    q: '', tool: 'all', openRooms: new Set(), openRows: new Set(), openKids: new Set(), roomDetails: new Set(),
-    closedRooms: new Set(JSON.parse(localStorage.getItem('ao.closed') || '[]')), sel: null, trace: null, traceFor: null, tab: 'activity',
+    q: '', tool: 'all', openRooms: new Set(), openRows: new Set(), openKids: new Set(),
+    closedRooms: loadSet('ao.closed'), openQuiet: loadSet('ao.open'), closedQuiet: new Set(),
+    sel: null, trace: null, traceFor: null, tab: 'activity',
     lang: (window.LANGS.some((l) => l.id === localStorage.getItem('ao.lang')) && localStorage.getItem('ao.lang')) || 'en',
     topo: localStorage.getItem('ao.topo') !== '0',
   };
@@ -40,6 +48,15 @@
     const u = (k) => t('unit.' + k);
     if (d) return d + u('d') + ' ' + (h % 24) + u('h');
     if (h) return h + u('h') + ' ' + (m % 60) + u('m');
+    if (m) return m + u('m');
+    return s + u('s');
+  }
+  function shortDur(ms) {
+    ms = Math.max(0, ms || 0);
+    const s = Math.floor(ms / 1000), m = Math.floor(s / 60), h = Math.floor(m / 60), d = Math.floor(h / 24);
+    const u = (k) => t('unit.' + k);
+    if (d) return d + u('d');
+    if (h) return h + u('h');
     if (m) return m + u('m');
     return s + u('s');
   }
@@ -131,6 +148,156 @@
     setHTML($('toolChips'), chip('all', t('all')) + ' ' + tools.map((p) => chip(p.label, p.label, counts[p.label] || 0)).join(' '));
   }
 
+  function userInitials(name) {
+    const clean = String(name || '').split('@')[0].trim();
+    const parts = clean.split(/[\s._-]+/).filter(Boolean);
+    if (!parts.length) return '?';
+    if (parts.length >= 2) return (Array.from(parts[0])[0] + Array.from(parts[parts.length - 1])[0]).toUpperCase();
+    return Array.from(parts[0]).slice(0, 2).join('').toUpperCase();
+  }
+  function peopleHtml(users) {
+    if (!users.length) return '';
+    const tip = users.join(', ');
+    if (users.length === 1) {
+      return '<span class="room-people" title="' + esc(tip) + '">' +
+        '<span class="avatar-init" aria-hidden="true">' + esc(userInitials(users[0])) + '</span>' +
+        '<span class="person-name">' + esc(users[0]) + '</span></span>';
+    }
+    const shown = users.slice(0, 4);
+    const extra = users.length > 4 ? '<span class="avatar-more">+' + (users.length - 4) + '</span>' : '';
+    return '<span class="room-people" title="' + esc(tip) + '" aria-label="' + esc(tip) + '">' +
+      '<span class="avatar-stack" aria-hidden="true">' +
+      shown.map((u) => '<span class="avatar-init">' + esc(userInitials(u)) + '</span>').join('') +
+      '</span>' + extra + '</span>';
+  }
+  function toolAbbr(tool) {
+    const l = String(tool || '').toLowerCase();
+    if (l.includes('claude')) return 'CC';
+    if (l.includes('codex')) return 'CX';
+    if (l.includes('gemini')) return 'GC';
+    if (l.includes('antigravity') || l.includes('agy')) return 'AG';
+    const parts = String(tool || '').trim().split(/[\s_-]+/).filter(Boolean);
+    if (parts.length >= 2) return (Array.from(parts[0])[0] + Array.from(parts[1])[0]).toUpperCase();
+    return Array.from(String(tool || '?')).slice(0, 2).join('').toUpperCase();
+  }
+  function vendorStripHtml(own) {
+    const order = ['anthropic', 'openai', 'google', 'other'];
+    const counts = { anthropic: 0, openai: 0, google: 0, other: 0 };
+    for (const s of own) {
+      const v = s.vendor || vendorOfModel(s.model);
+      counts[order.includes(v) ? v : 'other']++;
+    }
+    const segs = order.filter((v) => counts[v] > 0)
+      .map((v) => '<i class="' + vClass(v) + '" style="flex:' + counts[v] + '"></i>').join('');
+    return segs ? '<span class="tile-strip" aria-hidden="true">' + segs + '</span>' : '';
+  }
+  function toolTagsHtml(own) {
+    const seen = new Map();
+    for (const s of own) {
+      const tool = s.tool || '';
+      if (!tool || seen.has(tool)) continue;
+      seen.set(tool, s.vendor || vendorOfModel(s.model));
+    }
+    const list = [...seen.entries()].slice(0, 4);
+    if (!list.length) return '';
+    return '<span class="tile-tools">' + list.map(([tool, v]) =>
+      '<span class="tile-tool ' + vClass(v) + '" title="' + esc(tool) + '">' + esc(toolAbbr(tool)) + '</span>'
+    ).join('') + '</span>';
+  }
+  function sessionTitle(s) {
+    return s.label || (s.kind === 'session' ? (s.task || s.tool) : s.name) || s.tool || '';
+  }
+  function roomAlertReasons(own) {
+    const out = [];
+    const stalled = own.filter((s) => s.state === 'stalled').sort((a, b) => (a.last || 0) - (b.last || 0));
+    const failed = own.filter((s) => s.state === 'failed').sort((a, b) => (b.last || 0) - (a.last || 0));
+    if (stalled.length) {
+      const s = stalled[0];
+      const perm = /permission/i.test(String(s.last_action || '') + ' ' + String(s.state_why || ''));
+      const why = perm ? t('room.why.perm') : t('room.why.quiet', { d: shortDur(Math.max(0, now() - (s.last || s.started || now()))) });
+      const who = sessionTitle(s);
+      out.push({ cls: 'stalled', text: who ? who + ': ' + why : why, short: why });
+    }
+    if (failed.length) {
+      const s = failed[0];
+      const why = /abandoned/i.test(String(s.state_why || '')) ? t('room.why.stopped') : t('room.why.error');
+      const who = sessionTitle(s);
+      out.push({ cls: 'failed', text: who ? who + ': ' + why : why, short: why });
+    }
+    return out;
+  }
+  function roomSummaryHtml(c, isQuiet) {
+    const parts = [];
+    if (c.working) parts.push('<span class="st-w">' + esc(t('room.working', { n: c.working })) + '</span>');
+    if (c.idle) parts.push('<span class="st-i">' + esc(t('room.waiting', { n: c.idle })) + '</span>');
+    if (c.stalled) parts.push('<span class="st-s">' + esc(t('room.stalled', { n: c.stalled })) + '</span>');
+    if (c.failed) parts.push('<span class="st-f">' + esc(t('room.failed', { n: c.failed })) + '</span>');
+    if (isQuiet && c.done) parts.push('<span class="st-d">' + esc(t('room.finished', { n: c.done })) + '</span>');
+    if (!parts.length) parts.push('<span class="st-d">' + esc(c.total === 1 ? t('room.agent') : t('room.agents', { n: c.total })) + '</span>');
+    return parts.join('<span class="room-sep">' + esc(t('list.sep')) + '</span>');
+  }
+  function roomHeaderHtml(r, kind, expanded, reasons) {
+    const name = r.w.id === '~' ? t('room.unknown') : r.w.name;
+    const tip = [r.w.path || '', r.branches.length ? t('room.branches') + ': ' + r.branches.join(', ') : ''].filter(Boolean).join('\n');
+    const age = r.last ? Math.max(0, now() - r.last) : 0;
+    const timeTxt = !r.last ? '' : age < 60e3
+      ? (kind === 'quiet' ? t('room.lastActiveNow') : t('room.justNow'))
+      : (kind === 'quiet' ? t('room.lastActive', { d: shortDur(age) }) : t('insp.ago', { d: shortDur(age) }));
+    const whyHtml = reasons.map((x) => '<span class="room-why ' + x.cls + '">' + mq(esc(x.text)) + '</span>').join('');
+    return '<button type="button" class="room-head mqs" data-toggle-room="' + esc(r.w.id) + '" data-room-kind="' + kind + '" aria-expanded="' + expanded + '">' +
+      '<span class="room-head-main">' +
+        '<span class="room-name"' + (tip ? ' title="' + esc(tip) + '"' : '') + '>' + mq(esc(name)) + '</span>' +
+        '<span class="room-summary">' + roomSummaryHtml(r.counts, kind === 'quiet') + '</span>' +
+        whyHtml +
+      '</span>' +
+      '<span class="room-head-meta">' +
+        peopleHtml(r.users) +
+        (timeTxt ? '<span class="room-time" title="' + esc(fullTime(r.last)) + '">' + esc(timeTxt) + '</span>' : '') +
+        '<span class="room-chev" aria-hidden="true" title="' + esc(t(expanded ? 'room.collapse' : 'room.expand')) + '">' + CHEV + '</span>' +
+      '</span>' +
+    '</button>';
+  }
+  function renderQuietTile(r, reasons) {
+    const name = r.w.id === '~' ? t('room.unknown') : r.w.name;
+    const tip = [r.w.path || '', r.branches.length ? t('room.branches') + ': ' + r.branches.join(', ') : ''].filter(Boolean).join('\n');
+    const age = r.last ? Math.max(0, now() - r.last) : 0;
+    const lastTxt = !r.last ? '' : age < 60e3 ? t('room.lastActiveNow') : t('room.lastActive', { d: shortDur(age) });
+    const countTxt = r.own.length === 1 ? t('room.agent') : t('room.agents', { n: r.own.length });
+    const metaTxt = [lastTxt, countTxt].filter(Boolean).join(' · ');
+    const latest = [...r.own].sort((a, b) => (b.last || 0) - (a.last || 0)).find((s) => s.task || s.label);
+    const taskTxt = latest ? (latest.task || latest.label) : '';
+    const failReason = reasons.find((x) => x.cls === 'failed');
+    const alertCls = r.counts.failed ? ' has-failed' : '';
+    return '<section class="room quiet closed' + alertCls + '" data-room="' + esc(r.w.id) + '" aria-label="' + esc(name) + '">' +
+      '<button type="button" class="room-head tile-btn mqs" data-toggle-room="' + esc(r.w.id) + '" data-room-kind="quiet" aria-expanded="false">' +
+        vendorStripHtml(r.own) +
+        '<span class="tile-body">' +
+          '<span class="tile-top">' +
+            '<span class="room-name"' + (tip ? ' title="' + esc(tip) + '"' : '') + '>' + mq(esc(name)) + '</span>' +
+            '<span class="room-chev" aria-hidden="true">' + CHEV + '</span>' +
+          '</span>' +
+          (failReason ? '<span class="tile-alert failed">' + mq(esc(t('room.failed', { n: r.counts.failed }) + ' · ' + failReason.short)) + '</span>' : '') +
+          (taskTxt ? '<span class="tile-task">' + mq(esc(taskTxt)) + '</span>' : '') +
+          '<span class="tile-foot">' +
+            '<span class="tile-meta"' + (r.last ? ' title="' + esc(fullTime(r.last)) + '"' : '') + '>' + esc(metaTxt) + '</span>' +
+            toolTagsHtml(r.own) +
+          '</span>' +
+        '</span>' +
+      '</button>' +
+    '</section>';
+  }
+  function renderRoomRows(roots, kids, sortFn) {
+    let rows = '';
+    const add = (s, depth) => {
+      const list = (kids.get(s.id) || []).sort(sortFn);
+      const kOpen = S.openKids.has(s.id) || !!S.q;
+      rows += row(s, depth, list, kOpen);
+      if (kOpen) for (const k of list) add(k, depth + 1);
+    };
+    for (const s of roots) add(s, 0);
+    return rows;
+  }
+
   function renderRooms() {
     const D = S.data;
     const missing = D.providers.filter((p) => p.error).map((p) => p.label + ': ' + p.error);
@@ -150,58 +317,78 @@
     const kids = new Map();
     for (const s of sessions) if (s.parent && ids.has(s.parent)) { if (!kids.has(s.parent)) kids.set(s.parent, []); kids.get(s.parent).push(s); }
     const treeActive = (s, d) => ACTIVE.has(s.state) || (d < 20 && (kids.get(s.id) || []).some((k) => treeActive(k, d + 1)));
+    const treeFailed = (s, d) => s.state === 'failed' || (d < 20 && (kids.get(s.id) || []).some((k) => treeFailed(k, d + 1)));
     const sortFn = (a, b) => (STATE_ORDER[a.state] - STATE_ORDER[b.state]) || (b.last - a.last);
-    let html = '';
+    const roomSort = (a, b) => ((a.w.id === '~' ? 1 : 0) - (b.w.id === '~' ? 1 : 0)) || (b.last - a.last);
+    const todayStart = new Date(now()); todayStart.setHours(0, 0, 0, 0);
+    const todayMs = todayStart.getTime();
     const rooms = D.workspaces.map((w) => {
       const own = sessions.filter((s) => (s.workspace || '~') === w.id);
       const roots = own.filter((s) => !s.parent || !ids.has(s.parent)).sort(sortFn);
-      return { w, own, roots, active: roots.filter((r) => treeActive(r, 0)), done: roots.filter((r) => !treeActive(r, 0)) };
-    }).filter((r) => r.own.length)
-      .sort((a, b) => (b.active.length ? 1 : 0) - (a.active.length ? 1 : 0) || (b.w.last - a.w.last));
-    for (const r of rooms) {
-      const open = S.showDone || S.openRooms.has(r.w.id) || !!S.q;
-      const closed = S.closedRooms.has(r.w.id) && !S.q;
-      const detOpen = !closed && S.roomDetails.has(r.w.id);
-      const work = r.own.filter((s) => s.state === 'working').length, stall = r.own.filter((s) => s.state === 'stalled').length;
-      const branches = [...new Set(r.own.map((s) => s.branch).filter((b) => b && b !== 'HEAD'))];
-      const hasDetails = !!(r.w.path || branches.length);
-      let rows = '';
-      const add = (s, depth) => {
-        const list = (kids.get(s.id) || []).sort(sortFn);
-        const kOpen = S.openKids.has(s.id) || !!S.q;
-        rows += row(s, depth, list, kOpen);
-        if (kOpen) for (const k of list) add(k, depth + 1);
-      };
-      if (!closed) { for (const s of r.active) add(s, 0); if (open) for (const s of r.done) add(s, 0); }
-      const counts = [
-        work ? '<span class="w">' + esc(t('room.working', { n: work })) + '</span>' : '',
-        stall ? '<span class="s">' + esc(t('room.stalled', { n: stall })) + '</span>' : '',
-        '<span>' + esc(r.own.length === 1 ? t('room.agent') : t('room.agents', { n: r.own.length })) + '</span>',
-      ].filter(Boolean).join('<span class="sep" aria-hidden="true">·</span>');
-      const tip = [r.w.path || '', branches.length ? t('room.branches') + ': ' + branches.join(', ') : ''].filter(Boolean).join('\n');
-      const detBtn = !closed && hasDetails
-        ? '<button class="room-det-btn" type="button" data-room-details="' + esc(r.w.id) + '" aria-expanded="' + detOpen + '">' + esc(t(detOpen ? 'room.hideDetails' : 'room.details')) + '</button>'
-        : '';
-      const detPanel = detOpen && hasDetails
-        ? '<div class="room-details mqs">' +
-          (r.w.path ? '<div class="room-path" title="' + esc(r.w.path) + '">' + mq(esc(r.w.path)) + '</div>' : '') +
-          (branches.length ? '<div class="branches" aria-label="' + esc(t('room.branches')) + '">' + branches.slice(0, 8).map((b) => '<span class="branch">' + esc(b) + '</span>').join('') + '</div>' : '') +
-          '</div>'
-        : '';
-      html += '<section class="room' + (closed ? ' closed' : '') + (stall ? ' alarm' : '') + '" data-room="' + esc(r.w.id) + '">' +
-        '<header class="room-head">' +
-          '<div class="room-info" data-toggle-room="' + esc(r.w.id) + '" title="' + esc(tip || t(closed ? 'room.expand' : 'room.collapse')) + '">' +
-            '<h3><button class="room-toggle" type="button" data-toggle-room="' + esc(r.w.id) + '" aria-expanded="' + !closed + '">' + esc(r.w.id === '~' ? t('room.unknown') : r.w.name) + '</button></h3>' +
-            '<div class="room-meta">' + counts + '</div>' +
-          '</div>' +
-          '<div class="room-acts">' + detBtn +
-            '<button class="room-chev-btn" type="button" data-toggle-room="' + esc(r.w.id) + '" aria-hidden="true" tabindex="-1" title="' + esc(t(closed ? 'room.expand' : 'room.collapse')) + '">' + CHEV + '</button>' +
-          '</div>' +
-        '</header>' +
-        detPanel +
-        (rows ? '<div class="rows" role="list">' + rows + '</div>' : '') +
-        (!closed && r.done.length && !S.showDone && !S.q ? '<button class="room-more" type="button" data-more="' + esc(r.w.id) + '">' + esc(open ? t('room.less') : t('room.more', { n: r.done.length })) + '</button>' : '') +
-        '</section>';
+      const activeRoots = roots.filter((r) => treeActive(r, 0));
+      const failedRoots = roots.filter((r) => !treeActive(r, 0) && treeFailed(r, 0));
+      const doneRoots = roots.filter((r) => !treeActive(r, 0) && !treeFailed(r, 0));
+      const counts = { working: 0, idle: 0, stalled: 0, failed: 0, done: 0, total: own.length };
+      let last = 0;
+      for (const s of own) {
+        if (counts[s.state] != null) counts[s.state]++;
+        if ((s.last || 0) > last) last = s.last;
+      }
+      if (!last) last = w.last || 0;
+      const users = [...new Set(own.map((s) => s.user).filter(Boolean))];
+      const branches = [...new Set(own.map((s) => s.branch).filter((b) => b && b !== 'HEAD'))];
+      return { w, own, roots, activeRoots, failedRoots, doneRoots, isActive: activeRoots.length > 0, counts, last, users, branches };
+    }).filter((r) => r.own.length);
+    const activeRooms = rooms.filter((r) => r.isActive).sort(roomSort);
+    const quietRooms = rooms.filter((r) => !r.isActive).sort(roomSort);
+    let html = '';
+    if (activeRooms.length) {
+      let cards = '';
+      for (const r of activeRooms) {
+        const expanded = !!S.q || !S.closedRooms.has(r.w.id);
+        const showFinished = S.showDone || S.openRooms.has(r.w.id) || !!S.q;
+        const reasons = roomAlertReasons(r.own);
+        const alertCls = r.counts.stalled ? ' alarm' : (r.counts.failed ? ' has-failed' : '');
+        const visibleRoots = [...r.activeRoots, ...r.failedRoots, ...(showFinished ? r.doneRoots : [])];
+        const rows = expanded ? renderRoomRows(visibleRoots, kids, sortFn) : '';
+        const doneCount = r.doneRoots.length;
+        const allToday = doneCount > 0 && r.doneRoots.every((s) => (s.last || 0) >= todayMs);
+        const moreLabel = showFinished
+          ? (doneCount === 1 ? t('room.doneHide1') : t('room.doneHide', { n: doneCount }))
+          : allToday
+            ? (doneCount === 1 ? t('room.doneTodayShow1') : t('room.doneTodayShow', { n: doneCount }))
+            : (doneCount === 1 ? t('room.doneShow1') : t('room.doneShow', { n: doneCount }));
+        const name = r.w.id === '~' ? t('room.unknown') : r.w.name;
+        cards += '<section class="room active ' + (expanded ? 'open' : 'closed') + alertCls + '" data-room="' + esc(r.w.id) + '" aria-label="' + esc(name) + '">' +
+          roomHeaderHtml(r, 'active', expanded, reasons) +
+          (rows ? '<div class="rows" role="list">' + rows + '</div>' : '') +
+          (expanded && doneCount && !S.showDone && !S.q ? '<button class="room-more" type="button" data-more="' + esc(r.w.id) + '">' + esc(moreLabel) + '</button>' : '') +
+          '</section>';
+      }
+      html += '<div class="rooms-group rooms-group-active" role="region" aria-labelledby="grpActive">' +
+        '<div class="rooms-group-head"><h3 id="grpActive">' + esc(t('rooms.active')) + '</h3><span class="rooms-group-n">' + activeRooms.length + '</span></div>' +
+        '<div class="rooms-active-list">' + cards + '</div></div>';
+    }
+    if (quietRooms.length) {
+      let tiles = '';
+      for (const r of quietRooms) {
+        const expanded = !!S.q || (S.showDone ? !S.closedQuiet.has(r.w.id) : S.openQuiet.has(r.w.id));
+        const reasons = roomAlertReasons(r.own);
+        if (!expanded) {
+          tiles += renderQuietTile(r, reasons);
+        } else {
+          const alertCls = r.counts.failed ? ' has-failed' : '';
+          const name = r.w.id === '~' ? t('room.unknown') : r.w.name;
+          const rows = renderRoomRows(r.roots, kids, sortFn);
+          tiles += '<section class="room quiet open expanded' + alertCls + '" data-room="' + esc(r.w.id) + '" aria-label="' + esc(name) + '">' +
+            roomHeaderHtml(r, 'quiet', true, reasons) +
+            (rows ? '<div class="rows" role="list">' + rows + '</div>' : '') +
+            '</section>';
+        }
+      }
+      html += '<div class="rooms-group rooms-group-quiet" role="region" aria-labelledby="grpQuiet">' +
+        '<div class="rooms-group-head"><h3 id="grpQuiet">' + esc(t('rooms.quiet')) + '</h3><span class="rooms-group-n">' + quietRooms.length + '</span></div>' +
+        '<div class="rooms-quiet-grid">' + tiles + '</div></div>';
     }
     setHTML($('rooms'), html);
   }
@@ -544,10 +731,17 @@
   // set innerHTML only when it changed, so scroll position and focus survive a refresh; returns true when it did
   function setHTML(el, html) {
     if (el._html === html) return false;
-    const focusId = document.activeElement && document.activeElement.dataset && document.activeElement.dataset.id;
+    const ae = document.activeElement, ds = ae && ae.dataset;
+    let sel = null;
+    if (ds && el.contains(ae)) {
+      if (ds.id) sel = '[data-id="' + CSS.escape(ds.id) + '"]';
+      else if (ds.toggleRoom) sel = '[data-toggle-room="' + CSS.escape(ds.toggleRoom) + '"]';
+      else if (ds.more) sel = '[data-more="' + CSS.escape(ds.more) + '"]';
+      else if (ds.kids) sel = '[data-kids="' + CSS.escape(ds.kids) + '"]';
+    }
     el.innerHTML = html; el._html = html;
-    if (focusId && el.contains(document.activeElement) === false) {
-      const f = el.querySelector('[data-id="' + CSS.escape(focusId) + '"]'); if (f) f.focus({ preventScroll: true });
+    if (sel) {
+      const f = el.querySelector(sel); if (f) f.focus({ preventScroll: true });
     }
     fitMarquees(el);
     return true;
@@ -683,7 +877,7 @@
   };
   document.addEventListener('click', (e) => { if (!$('langMenu').hidden && !e.target.closest('.lang')) langMenu(false); });
   $('hours').onchange = (e) => { S.hours = +e.target.value; localStorage.setItem('ao.hours', S.hours); renderRooms(); };
-  $('showDone').onchange = (e) => { S.showDone = e.target.checked; localStorage.setItem('ao.done', S.showDone ? '1' : '0'); renderRooms(); };
+  $('showDone').onchange = (e) => { S.showDone = e.target.checked; S.closedQuiet.clear(); localStorage.setItem('ao.done', S.showDone ? '1' : '0'); renderRooms(); };
   $('q').oninput = (e) => { S.q = e.target.value.trim().toLowerCase(); renderRooms(); };
   $('toolChips').onclick = (e) => { const b = e.target.closest('[data-tool]'); if (!b) return; S.tool = b.dataset.tool; renderChips(); renderRooms(); };
   $('rooms').onclick = (e) => {
@@ -691,12 +885,10 @@
     if (e.target.closest('[data-clear]')) { S.q = ''; $('q').value = ''; S.tool = 'all'; renderChips(); renderRooms(); return; }
     const more = e.target.closest('[data-more]');
     if (more) { toggleSet(S.openRooms, more.dataset.more); renderRooms(); return; }
-    const det = e.target.closest('[data-room-details]');
-    if (det) { toggleSet(S.roomDetails, det.dataset.roomDetails); renderRooms(); return; }
     const k = e.target.closest('[data-kids]');
     if (k) { toggleSet(S.openKids, k.dataset.kids); renderRooms(); renderTopo(); return; }
     const rh = e.target.closest('[data-toggle-room]');
-    if (rh) { toggleRoom(rh.dataset.toggleRoom); return; }
+    if (rh) { toggleRoom(rh.dataset.toggleRoom, rh.dataset.roomKind); return; }
     const a = e.target.closest('.agent'); if (a) toggleRow(a.dataset.id);
   };
   $('topoBtn').onclick = () => { S.topo = !S.topo; localStorage.setItem('ao.topo', S.topo ? '1' : '0'); renderTopo(); };
@@ -707,11 +899,19 @@
   $('rooms').onkeydown = (e) => {
     if (e.key !== 'Enter' && e.key !== ' ') return;
     if (e.target.matches('button')) return;
-    const rh = e.target.closest('[data-toggle-room]'); if (rh) { e.preventDefault(); toggleRoom(rh.dataset.toggleRoom); return; }
+    const rh = e.target.closest('[data-toggle-room]'); if (rh) { e.preventDefault(); toggleRoom(rh.dataset.toggleRoom, rh.dataset.roomKind); return; }
     const a = e.target.closest('.agent'); if (a) { e.preventDefault(); toggleRow(a.dataset.id); }
   };
   function toggleSet(set, id) { if (set.has(id)) set.delete(id); else set.add(id); }
-  function toggleRoom(id) { toggleSet(S.closedRooms, id); localStorage.setItem('ao.closed', JSON.stringify([...S.closedRooms])); renderRooms(); }
+  function toggleRoom(id, kind) {
+    if (kind === 'quiet') {
+      if (S.showDone) toggleSet(S.closedQuiet, id);
+      else { toggleSet(S.openQuiet, id); saveSet('ao.open', S.openQuiet); }
+    } else {
+      toggleSet(S.closedRooms, id); saveSet('ao.closed', S.closedRooms);
+    }
+    renderRooms();
+  }
   function toggleRow(id) {
     if (S.openRows.has(id)) { S.openRows.delete(id); if (S.sel === id) select(null); }
     else { S.openRows.add(id); select(id); }
