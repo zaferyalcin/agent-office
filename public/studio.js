@@ -1,8 +1,9 @@
 // Studio: one floor of an office building. Every project gets its own glass-walled office off a central
-// corridor, with a door sign, a whiteboard and a desk for every agent working on it. Lead agents sit at the
-// back facing their team; arcs over the desks show who started whom, and small packets travel along them
-// while a subagent works. Clicking an office smoothly flies the camera to frame it; clicking an agent desk
-// or list entry focuses that agent and opens its details; Esc or the Overview button flies back out.
+// corridor, with a door sign, a whiteboard and a desk for every agent working on it. Agents sit in open-plan
+// rows of desk clusters (2-desk facing pods and 4-desk blocks) with busy leads up front and each lead's
+// subagents clustered beside them; arcs over the desks show who started whom, and small packets travel along
+// them while a subagent works. Clicking an office smoothly flies the camera to frame it; clicking an agent
+// desk or list entry focuses that agent and opens its details; Esc or the Overview button flies back out.
 //
 // Cost: this module is loaded only when the Studio view opens and is fully disposed when it closes.
 // All character and furniture geometries and materials are shared, no shadows, no post-processing,
@@ -36,7 +37,21 @@ const SKIN = [0xf0cfb5, 0xe3b895, 0xc9946e, 0xa7724f, 0x85553a, 0x66402c];
 const HAIR = [0x241c16, 0x4c3320, 0x191a1d, 0x8c6840, 0x6c7178, 0xa6442c, 0x38281e];
 // carpet tints, one per office: muted and distinct from the vendor colours
 const CARPET = [0x2e4a48, 0x4a3a2c, 0x3b4630, 0x2f3d55, 0x4b3438, 0x3d3f46];
-const WALL = 0xd9d4ca, WALL_H = 1.25, CORRIDOR = 3.2, ROOM_D_MIN = 7.5, MAX_PEOPLE = 70, RECENT = 2 * 3600e3;
+const WALL = 0xd9d4ca, WALL_H = 1.25, CORRIDOR = 3.2, ROOM_W_MIN = 6.2, ROOM_D_MIN = 7.5, MAX_PEOPLE = 70, RECENT = 2 * 3600e3;
+// Open-plan desk cluster metrics (desk top is 1.44 x 0.76, chair back extends to local +0.74)
+const DESK_W = 1.44, BLOCK_DX = 0.78, POD_DZ = 0.48, POD2_W = DESK_W, POD4_W = DESK_W + BLOCK_DX * 2;
+const POD_GAP_X = 1.08, ROW_PITCH_Z = 3.50, SIDE_MARGIN = 0.95, Z_FRONT = 2.60, Z_BACK = 2.45;
+const ROW_CANDIDATES = [
+  [1, POD4_W + 0.1],
+  [2, POD2_W * 2 + POD_GAP_X + 0.1],
+  [2, POD4_W + POD2_W + POD_GAP_X + 0.1],
+  [2, POD4_W * 2 + POD_GAP_X + 0.1],
+  [3, POD2_W * 3 + POD_GAP_X * 2 + 0.1],
+  [3, POD4_W * 2 + POD2_W + POD_GAP_X * 2 + 0.1],
+  [3, POD4_W * 3 + POD_GAP_X * 2 + 0.1],
+  [4, POD2_W * 4 + POD_GAP_X * 3 + 0.1],
+  [4, POD4_W * 3 + POD_GAP_X * 2 + 0.1],
+];
 const ACTIVE_STATES = new Set(['working', 'idle', 'stalled']);
 
 const POSES = {
@@ -815,18 +830,16 @@ export function mount(host, api) {
     clearBuilding();
     const byWs = new Map();
     for (const s of list) { const k = s.workspace || '~'; if (!byWs.has(k)) byWs.set(k, []); byWs.get(k).push(s); }
-    const order = [...byWs.entries()].sort((a, b) => score(b[1]) - score(a[1]));
+    const order = [...byWs.entries()].sort((a, b) => score(b[1]) - score(a[1]) || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
     const plans = order.map(([key, arr], i) => {
-      const ids = new Set(arr.map((s) => s.id));
-      const leads = arr.filter((s) => !s.parent || !ids.has(s.parent));
-      const team = [];
-      const walk = (p, d) => { for (const c of arr.filter((x) => x.parent === p.id)) { team.push(c); if (d < 6) walk(c, d + 1); } };
-      for (const l of leads) walk(l, 0);
-      const pods = Math.ceil(team.length / 2), podCols = Math.min(3, Math.max(1, pods)), podRows = pods ? Math.ceil(pods / podCols) : 0;
-      const w = Math.max(6.2, Math.max(podCols * 2.7, leads.length * 2.0) + 1.8);
-      const d = Math.max(ROOM_D_MIN, 3.0 + podRows * 3.3 + 2.4);
+      const floorPlan = planOffice(arr);
       const ws = state.workspaces.find((x) => x.id === key);
-      return { idx: i, key, arr, leads, team, podCols, w, d, name: key === '~' ? '?' : (ws ? ws.name : key), carpet: CARPET[i % CARPET.length], branches: ws ? ws.branches.filter((b) => b !== 'HEAD') : [] };
+      return {
+        idx: i, key, arr, placements: floorPlan.placements, w: floorPlan.w, d: floorPlan.d,
+        name: key === '~' ? '?' : (ws ? ws.name : key),
+        carpet: CARPET[i % CARPET.length],
+        branches: ws ? ws.branches.filter((b) => b !== 'HEAD') : [],
+      };
     });
     // lobby at the west end, offices on both sides of the corridor, filling whichever side is shorter
     const LOBBY = 6.5;
@@ -945,15 +958,8 @@ export function mount(host, api) {
       d0.group.position.set(x, 0, z); d0.group.rotation.y = rotY; d0.roomKey = pl.key;
       g.add(d0.group);
     };
-    // leads at the back, looking at their team; the team in pods of two, facing each other
-    const lw = W / (pl.leads.length + 1);
-    pl.leads.forEach((s, i) => place(s, lw * (i + 1), D - 1.9, 0));
-    const pw = W / pl.podCols;
-    pl.team.forEach((s, i) => {
-      const pod = Math.floor(i / 2), col = pod % pl.podCols, rowi = Math.floor(pod / pl.podCols);
-      const x = pw * (col + 0.5), zc = 2.4 + rowi * 3.3;
-      if (i % 2 === 0) place(s, x, zc - 0.55, Math.PI); else place(s, x, zc + 0.55, 0);
-    });
+    // Open-plan rows of desk clusters (2-desk facing pods and 4-desk blocks), busy leads nearest the glass
+    for (const p of pl.placements) place(p.s, p.x, p.z, p.rotY);
     // Tag every object in the office with roomKey so clicking anywhere in the office focuses it
     g.traverse((o) => { o.userData.roomKey = pl.key; });
 
@@ -1694,4 +1700,247 @@ function darken(hex, f) {
   const g = Math.round(((hex >> 8) & 255) * f);
   const b = Math.round((hex & 255) * f);
   return (r << 16) | (g << 8) | b;
+}
+
+function stateRank(st) {
+  if (st === 'working') return 0;
+  if (st === 'stalled') return 1;
+  if (st === 'failed') return 2;
+  if (st === 'idle') return 3;
+  return 4;
+}
+function activityTier(st) {
+  if (st === 'working' || st === 'stalled' || st === 'failed') return 0;
+  if (st === 'idle') return 1;
+  return 2;
+}
+function cmpSession(a, b) {
+  return (stateRank(a.state) - stateRank(b.state)) ||
+    ((a.started || 0) - (b.started || 0)) ||
+    (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
+function makePod2(a, b) {
+  if (!b) return { w: POD2_W, seats: [{ s: a, dx: 0, dz: 0, rotY: 0 }] };
+  return {
+    w: POD2_W,
+    seats: [
+      { s: a, dx: 0, dz: POD_DZ, rotY: 0 },
+      { s: b, dx: 0, dz: -POD_DZ, rotY: Math.PI },
+    ],
+  };
+}
+function makePod4(list, isTeamLeadPod) {
+  const slots = isTeamLeadPod
+    ? [
+        [-BLOCK_DX, POD_DZ, 0],
+        [-BLOCK_DX, -POD_DZ, Math.PI],
+        [BLOCK_DX, -POD_DZ, Math.PI],
+        [BLOCK_DX, POD_DZ, 0],
+      ]
+    : [
+        [-BLOCK_DX, POD_DZ, 0],
+        [BLOCK_DX, POD_DZ, 0],
+        [-BLOCK_DX, -POD_DZ, Math.PI],
+        [BLOCK_DX, -POD_DZ, Math.PI],
+      ];
+  const seats = [];
+  for (let i = 0; i < list.length && i < 4; i++) {
+    seats.push({ s: list[i], dx: slots[i][0], dz: slots[i][1], rotY: slots[i][2] });
+  }
+  return { w: POD4_W, seats };
+}
+function rowWidth(pods) {
+  if (!pods.length) return 0;
+  let w = 0;
+  for (let i = 0; i < pods.length; i++) w += pods[i].w;
+  return w + (pods.length - 1) * POD_GAP_X;
+}
+function packRows(units, maxPods, maxW) {
+  const rows = [];
+  let cur = [];
+  let curW = 0;
+  let splits = 0;
+  const flush = () => { if (cur.length) { rows.push(cur); cur = []; curW = 0; } };
+  const addPod = (p) => {
+    curW = cur.length ? curW + POD_GAP_X + p.w : p.w;
+    cur.push(p);
+  };
+  for (let i = 0; i < units.length; i++) {
+    const uPods = units[i].pods;
+    const uW = rowWidth(uPods);
+    if (uPods.length <= maxPods && uW <= maxW + 1e-6) {
+      if (cur.length && (cur.length + uPods.length > maxPods || curW + POD_GAP_X + uW > maxW + 1e-6)) flush();
+      for (let j = 0; j < uPods.length; j++) addPod(uPods[j]);
+    } else {
+      flush();
+      for (let j = 0; j < uPods.length; j++) {
+        const p = uPods[j];
+        if (cur.length && (cur.length + 1 > maxPods || curW + POD_GAP_X + p.w > maxW + 1e-6)) {
+          flush();
+          splits++;
+        }
+        addPod(p);
+      }
+    }
+  }
+  flush();
+  return { rows, splits };
+}
+function planOffice(arr) {
+  if (!arr.length) return { w: ROOM_W_MIN, d: ROOM_D_MIN, placements: [] };
+
+  const ids = new Set(arr.map((s) => s.id));
+  const childrenOf = new Map();
+  for (let i = 0; i < arr.length; i++) {
+    const s = arr[i];
+    if (s.parent && ids.has(s.parent) && s.parent !== s.id) {
+      if (!childrenOf.has(s.parent)) childrenOf.set(s.parent, []);
+      childrenOf.get(s.parent).push(s);
+    }
+  }
+  for (const kids of childrenOf.values()) kids.sort(cmpSession);
+
+  const visited = new Set();
+  const collectSubs = (lead) => {
+    const subs = [];
+    const walk = (p, depth) => {
+      const kids = childrenOf.get(p.id);
+      if (!kids) return;
+      for (let i = 0; i < kids.length; i++) {
+        const c = kids[i];
+        if (visited.has(c.id)) continue;
+        visited.add(c.id);
+        subs.push(c);
+        if (depth < 6) walk(c, depth + 1);
+      }
+    };
+    walk(lead, 0);
+    return subs;
+  };
+
+  const groups = [];
+  const rawLeads = arr.filter((s) => !s.parent || !ids.has(s.parent) || s.parent === s.id).sort(cmpSession);
+  for (let i = 0; i < rawLeads.length; i++) {
+    const l = rawLeads[i];
+    if (visited.has(l.id)) continue;
+    visited.add(l.id);
+    groups.push({ lead: l, subs: collectSubs(l) });
+  }
+  const leftovers = arr.filter((s) => !visited.has(s.id)).sort(cmpSession);
+  for (let i = 0; i < leftovers.length; i++) {
+    const l = leftovers[i];
+    if (visited.has(l.id)) continue;
+    visited.add(l.id);
+    groups.push({ lead: l, subs: collectSubs(l) });
+  }
+
+  for (let i = 0; i < groups.length; i++) {
+    const g = groups[i];
+    let tier = activityTier(g.lead.state);
+    let bestRank = stateRank(g.lead.state);
+    for (let j = 0; j < g.subs.length; j++) {
+      const ct = activityTier(g.subs[j].state);
+      const cr = stateRank(g.subs[j].state);
+      if (ct < tier) tier = ct;
+      if (cr < bestRank) bestRank = cr;
+    }
+    g.tier = tier;
+    g.bestRank = bestRank;
+    g.leadRank = stateRank(g.lead.state);
+  }
+  groups.sort((a, b) =>
+    (a.tier - b.tier) ||
+    (a.bestRank - b.bestRank) ||
+    (a.leadRank - b.leadRank) ||
+    ((a.lead.started || 0) - (b.lead.started || 0)) ||
+    (a.lead.id < b.lead.id ? -1 : a.lead.id > b.lead.id ? 1 : 0)
+  );
+
+  const soloEntries = [];
+  const units = [];
+  for (let i = 0; i < groups.length; i++) {
+    const g = groups[i];
+    if (!g.subs.length) {
+      soloEntries.push({ s: g.lead, ord: i });
+    } else {
+      const members = [g.lead, ...g.subs];
+      const pods = [];
+      if (members.length === 2) {
+        pods.push(makePod2(members[0], members[1]));
+      } else {
+        pods.push(makePod4(members.slice(0, 4), true));
+        for (let j = 4; j < members.length; ) {
+          const rem = members.length - j;
+          if (rem >= 3) {
+            pods.push(makePod4(members.slice(j, j + 4), false));
+            j += Math.min(4, rem);
+          } else {
+            pods.push(makePod2(members[j], members[j + 1]));
+            j += rem;
+          }
+        }
+      }
+      units.push({ ord: i, pods });
+    }
+  }
+  const soloPodSize = soloEntries.length >= 13 ? 4 : 2;
+  for (let i = 0; i < soloEntries.length; i += soloPodSize) {
+    const chunk = soloEntries.slice(i, i + soloPodSize);
+    const list = chunk.map((e) => e.s);
+    const pod = list.length >= 3 ? makePod4(list, false) : makePod2(list[0], list[1]);
+    units.push({ ord: chunk[0].ord, pods: [pod] });
+  }
+  units.sort((a, b) => a.ord - b.ord);
+
+  const byRowCount = new Map();
+  for (let i = 0; i < ROW_CANDIDATES.length; i++) {
+    const [maxPods, maxW] = ROW_CANDIDATES[i];
+    const res = packRows(units, maxPods, maxW);
+    let maxActualW = 0;
+    for (let r = 0; r < res.rows.length; r++) {
+      const rw = rowWidth(res.rows[r]);
+      if (rw > maxActualW) maxActualW = rw;
+    }
+    const w = Math.max(ROOM_W_MIN, maxActualW + SIDE_MARGIN * 2);
+    const reqD = Z_FRONT + Math.max(0, res.rows.length - 1) * ROW_PITCH_Z + Z_BACK;
+    const d = Math.max(ROOM_D_MIN, reqD);
+    const cand = { rows: res.rows, splits: res.splits, w, d, reqD };
+    const rc = res.rows.length;
+    const prev = byRowCount.get(rc);
+    if (!prev || cand.splits < prev.splits || (cand.splits === prev.splits && cand.w < prev.w - 1e-6)) {
+      byRowCount.set(rc, cand);
+    }
+  }
+  let best = null;
+  let bestScore = Infinity;
+  for (const cand of byRowCount.values()) {
+    const aspect = Math.max(cand.w / cand.d, cand.d / cand.w);
+    const sc = aspect + cand.splits * 0.22;
+    if (
+      sc < bestScore - 1e-6 ||
+      (Math.abs(sc - bestScore) <= 1e-6 && best && cand.w * cand.d < best.w * best.d)
+    ) {
+      best = cand;
+      bestScore = sc;
+    }
+  }
+
+  const placements = [];
+  const z0 = Z_FRONT + (best.d - best.reqD) * 0.5;
+  for (let r = 0; r < best.rows.length; r++) {
+    const row = best.rows[r];
+    const zc = z0 + r * ROW_PITCH_Z;
+    const rw = rowWidth(row);
+    let xCursor = (best.w - rw) * 0.5;
+    for (let c = 0; c < row.length; c++) {
+      const pod = row[c];
+      const xc = xCursor + pod.w * 0.5;
+      for (let k = 0; k < pod.seats.length; k++) {
+        const seat = pod.seats[k];
+        placements.push({ s: seat.s, x: xc + seat.dx, z: zc + seat.dz, rotY: seat.rotY });
+      }
+      xCursor += pod.w + POD_GAP_X;
+    }
+  }
+  return { w: best.w, d: best.d, placements };
 }
