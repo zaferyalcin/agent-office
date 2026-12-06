@@ -1,5 +1,7 @@
 # Agent Office
 
+[![npm](https://img.shields.io/npm/v/@zaferyalcin/agent-office)](https://www.npmjs.com/package/@zaferyalcin/agent-office) [![license: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE) ![node >= 18](https://img.shields.io/badge/node-%3E%3D18-brightgreen)
+
 A local, read-only dashboard that shows every coding agent running on your computer (Claude Code, Codex, Gemini CLI and Antigravity), what each one is doing, and how much of your plan's limits is left.
 
 ![Office view: workspaces, topology, usage and limits](docs/screenshot-office.png)
