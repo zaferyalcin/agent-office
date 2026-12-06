@@ -19,8 +19,8 @@
   "files": ["bin", "src", "public", "README.md", "LICENSE"],
   "scripts": {
     "start": "node bin/agent-office.js",
-    "test": "node --test test/",
-    "prepublishOnly": "node --test test/"
+    "test": "node --test",
+    "prepublishOnly": "node --test"
   },
   "engines": { "node": ">=18" },
   "keywords": ["claude-code", "codex", "gemini-cli", "antigravity", "agents", "dashboard", "monitor", "usage"]

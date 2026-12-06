@@ -1,6 +1,6 @@
 # Agent Office
 
-[![npm](https://img.shields.io/npm/v/@zaferyalcin/agent-office)](https://www.npmjs.com/package/@zaferyalcin/agent-office) [![license: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE) ![node >= 18](https://img.shields.io/badge/node-%3E%3D18-brightgreen)
+[![CI](https://github.com/zaferyalcin/agent-office/actions/workflows/ci.yml/badge.svg)](https://github.com/zaferyalcin/agent-office/actions/workflows/ci.yml) [![npm](https://img.shields.io/npm/v/@zaferyalcin/agent-office)](https://www.npmjs.com/package/@zaferyalcin/agent-office) [![license: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE) ![node >= 18](https://img.shields.io/badge/node-%3E%3D18-brightgreen)
 
 A local, read-only dashboard that shows every coding agent running on your computer (Claude Code, Codex, Gemini CLI and Antigravity), what each one is doing, and how much of your plan's limits is left.
 
@@ -450,7 +450,7 @@ The server exposes these endpoints, used by the page:
 npm test
 ```
 
-This runs `node --test test/` with Node's built-in test runner, so no install is needed. The server tests run against an empty temporary config and do not read your real logs; keep new tests the same way.
+This runs `node --test` with Node's built-in test runner, so no install is needed. CI runs the same tests on Linux, macOS and Windows with Node 18 to 24, plus `node scripts/smoke.js`, which packs the package, installs it in an empty folder and checks the page and API in demo mode. The server tests run against an empty temporary config and do not read your real logs; keep new tests the same way.
 
 **Adding a provider**
 
