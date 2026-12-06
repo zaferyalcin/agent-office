@@ -265,6 +265,17 @@ export function mount(host, api) {
   let layoutKey = null, lastState = null, selected = null, hovered = null, hoveredRoom = null;
   let focusMode = 'overview', focusedRoomKey = null, isEmpty = false;
   let autoOrbit = false, feedTimer = 0, feedFor = null, feed = null;
+  let taskExpanded = false;
+  const expandedFeed = new Set();
+  const CHEV = '<svg class="st-chev" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M4 2.5 7.5 6 4 9.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const isCmdTool = (name) => /bash|shell|command|exec/i.test(String(name || ''));
+  function feedRowKey(r) {
+    if (r.key != null && r.key !== '') return 'k:' + String(r.key).replace(/\r\n?/g, '\n');
+    if (r.id != null && r.id !== '') return 'id:' + String(r.id).replace(/\r\n?/g, '\n');
+    const body = String(r.arg || r.text || r.res || '').replace(/\r\n?/g, '\n');
+    return (r.ts || 0) + '|' + String(r.tool || '') + '|' + body;
+  }
+  function resetCardExpand() { expandedFeed.clear(); taskExpanded = false; }
 
   // ---------------------------------------------------------------- props
   function add(parent, geo, material, x, y, z, sx, sy, sz) {
@@ -1156,7 +1167,13 @@ export function mount(host, api) {
     if (!d) { closeCard(false); return; }
     if (d.dark) return;
     const prevRoomKey = focusedRoomKey;
+    const prevSelected = selected;
     selected = id;
+    if (prevSelected !== id) {
+      resetCardExpand();
+      const card = $('.st-card');
+      if (card) card.scrollTop = 0;
+    }
     focusMode = 'agent';
     focusedRoomKey = d.roomKey;
     stopOrbit();
@@ -1181,6 +1198,7 @@ export function mount(host, api) {
     const room = rooms.find((r) => r.key === roomKey);
     if (!room || !room.active) return;
     selected = null;
+    resetCardExpand();
     $('.st-card').hidden = true;
     clearTimeout(feedTimer);
     focusMode = 'room';
@@ -1192,6 +1210,7 @@ export function mount(host, api) {
   }
   function focusOverview(instant) {
     selected = null;
+    resetCardExpand();
     $('.st-card').hidden = true;
     clearTimeout(feedTimer);
     focusMode = 'overview';
@@ -1202,6 +1221,7 @@ export function mount(host, api) {
   }
   function closeCard(pullBackToRoom = true) {
     selected = null;
+    resetCardExpand();
     $('.st-card').hidden = true;
     clearTimeout(feedTimer);
     const room = focusedRoomKey ? rooms.find((r) => r.key === focusedRoomKey && r.active) : null;
@@ -1227,17 +1247,55 @@ export function mount(host, api) {
     }
     feedTimer = setTimeout(loadFeed, 4000);
   }
+  function toggleFeedRow(key) {
+    if (!key) return;
+    if (expandedFeed.has(key)) expandedFeed.delete(key);
+    else expandedFeed.add(key);
+    renderCard();
+  }
   function renderCard() {
     const d = desks.get(selected); if (!d) return;
     const s = d.s, card = $('.st-card');
     const parent = s.parent && desks.get(s.parent) ? desks.get(s.parent).s : null;
     const kids = lastState ? lastState.sessions.filter((x) => x.parent === s.id) : [];
-    const rows = feedFor === s.id && feed
-      ? (feed.rows.length ? feed.rows.slice().reverse().slice(0, 10).map((r) => '<li class="' + esc(r.err ? 'err' : r.kind) + '"><b>' + esc(r.kind === 'in' ? api.t('row.prompt') : r.tool) + '</b><span>' + esc(r.arg || r.text || r.res || '') + '</span></li>').join('') : '<li><span>' + esc(api.t('insp.noRows')) + '</span></li>')
-      : '<li><span>' + esc(api.t('insp.loading')) + '</span></li>';
+    const hasFeed = feedFor === s.id && feed;
+    let rows;
+    if (hasFeed) {
+      if (feed.rows.length) {
+        const seenKeys = new Map();
+        const items = feed.rows.slice(-10).map((r) => {
+          const base = feedRowKey(r);
+          const n = seenKeys.get(base) || 0;
+          seenKeys.set(base, n + 1);
+          return { r, key: n ? base + '#' + n : base };
+        }).reverse();
+        rows = items.map(({ r, key }) => {
+          const open = expandedFeed.has(key);
+          const label = r.kind === 'in' ? api.t('row.prompt') : (r.tool || '');
+          const preview = r.arg || r.text || r.res || '';
+          const cls = 'st-feed-row ' + esc(r.err ? 'err' : r.kind) + (open ? ' open' : '');
+          let inner = CHEV + '<b>' + esc(label) + '</b>';
+          if (open) {
+            const parts = [];
+            if (r.arg) parts.push('<div class="st-feed-arg' + (isCmdTool(r.tool) ? ' st-feed-cmd' : '') + '">' + esc(r.arg) + '</div>');
+            if (r.text) parts.push('<div class="st-feed-text">' + esc(r.text) + '</div>');
+            if (r.res) parts.push('<div class="st-feed-res">' + esc(r.res) + '</div>');
+            if (parts.length) inner += '<div class="st-feed-body">' + parts.join('') + '</div>';
+          } else {
+            inner += '<span class="st-feed-preview">' + esc(preview) + '</span>';
+          }
+          return '<li class="' + cls + '" role="button" tabindex="0" aria-expanded="' + open + '" data-row-key="' + esc(key) + '">' + inner + '</li>';
+        }).join('');
+      } else {
+        rows = '<li class="st-feed-empty"><span>' + esc(api.t('insp.noRows')) + '</span></li>';
+      }
+    } else {
+      rows = '<li class="st-feed-empty"><span>' + esc(api.t('insp.loading')) + '</span></li>';
+    }
+    const taskText = (taskExpanded && hasFeed && feed.task_full) ? feed.task_full : s.task;
     const h = '<header><span class="dot ' + esc(s.state) + '"></span><h3>' + esc(s.label || s.name) + '</h3><button class="btn small" data-close>' + esc(api.t('studio.close')) + '</button></header>' +
       '<p class="st-state ' + esc(s.state) + '">' + esc(api.t('state.' + s.state) + (s.state_why ? ': ' + s.state_why : '')) + '</p>' +
-      (s.task ? '<p class="st-task">' + esc(s.task) + '</p>' : '') +
+      (taskText ? '<p class="st-task' + (taskExpanded ? ' open' : '') + '" role="button" tabindex="0" aria-expanded="' + taskExpanded + '" data-toggle-task>' + CHEV + '<span class="st-task-txt">' + esc(taskText) + '</span></p>' : '') +
       '<dl><div><dt>' + esc(api.t('insp.tool')) + '</dt><dd>' + esc(s.tool) + '</dd></div><div><dt>' + esc(api.t('insp.model')) + '</dt><dd>' + esc(api.modelName(s.model)) + '</dd></div>' +
       (s.user ? '<div><dt>' + esc(api.t('insp.user')) + '</dt><dd>' + esc(s.user) + '</dd></div>' : '') +
       (parent ? '<div><dt>' + esc(api.t('insp.parent')) + '</dt><dd><a href="#" data-goto="' + esc(parent.id) + '">' + esc(parent.label || parent.name) + '</a></dd></div>' : '') +
@@ -1245,13 +1303,51 @@ export function mount(host, api) {
       '<div><dt>' + esc(api.t('insp.tokens')) + '</dt><dd>' + esc(api.num(s.tokens.in + s.tokens.cache + s.tokens.out)) + '</dd></div></dl>' +
       '<h4>' + esc(api.t('studio.feed')) + '</h4><ul class="st-feed">' + rows + '</ul>' +
       '<button class="btn" data-open="' + esc(s.id) + '">' + esc(api.t('studio.open')) + '</button>';
-    if (card._h !== h) { card.innerHTML = h; card._h = h; }
+    if (card._h !== h) {
+      const active = card.contains(document.activeElement) ? document.activeElement : null;
+      const focusKind = !active ? null
+        : active.dataset && active.dataset.rowKey != null ? { type: 'row', key: active.dataset.rowKey }
+        : active.hasAttribute('data-toggle-task') ? { type: 'task' }
+        : active.hasAttribute('data-close') ? { type: 'sel', sel: '[data-close]' }
+        : active.hasAttribute('data-open') ? { type: 'sel', sel: '[data-open]' }
+        : active.hasAttribute('data-goto') ? { type: 'sel', sel: '[data-goto]' }
+        : null;
+      const prevScroll = card.scrollTop;
+      card.innerHTML = h;
+      card._h = h;
+      card.scrollTop = prevScroll;
+      if (focusKind) {
+        let target = null;
+        if (focusKind.type === 'row') {
+          for (const node of card.querySelectorAll('[data-row-key]')) {
+            if (node.dataset.rowKey === focusKind.key) { target = node; break; }
+          }
+        } else if (focusKind.type === 'task') {
+          target = card.querySelector('[data-toggle-task]');
+        } else if (focusKind.type === 'sel') {
+          target = card.querySelector(focusKind.sel);
+        }
+        if (target) target.focus({ preventScroll: true });
+      }
+    }
     card.hidden = false;
   }
   $('.st-card').addEventListener('click', (e) => {
-    if (e.target.closest('[data-close]')) closeCard(true);
-    const o = e.target.closest('[data-open]'); if (o) api.onOpen(o.dataset.open);
-    const g = e.target.closest('[data-goto]'); if (g) { e.preventDefault(); focusAgent(g.dataset.goto); }
+    if (e.target.closest('[data-close]')) { closeCard(true); return; }
+    const o = e.target.closest('[data-open]'); if (o) { api.onOpen(o.dataset.open); return; }
+    const g = e.target.closest('[data-goto]'); if (g) { e.preventDefault(); focusAgent(g.dataset.goto); return; }
+    if (window.getSelection && !window.getSelection().isCollapsed) return;
+    const tEl = e.target.closest('[data-toggle-task]');
+    if (tEl) { taskExpanded = !taskExpanded; renderCard(); return; }
+    const rEl = e.target.closest('[data-row-key]');
+    if (rEl) toggleFeedRow(rEl.dataset.rowKey);
+  });
+  $('.st-card').addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const tEl = e.target.closest('[data-toggle-task]');
+    if (tEl) { e.preventDefault(); taskExpanded = !taskExpanded; renderCard(); return; }
+    const rEl = e.target.closest('[data-row-key]');
+    if (rEl) { e.preventDefault(); toggleFeedRow(rEl.dataset.rowKey); }
   });
 
   // ---------------------------------------------------------------- camera
@@ -1576,6 +1672,7 @@ export function mount(host, api) {
 
   function dispose() {
     disposed = true; cancelAnimationFrame(raf); ro.disconnect(); clearTimeout(feedTimer);
+    resetCardExpand();
     document.removeEventListener('visibilitychange', onVis);
     clearBuilding();
     desks.clear();
