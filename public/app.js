@@ -4,10 +4,21 @@
   const $ = (id) => document.getElementById(id);
   const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ESC[c]);
-  const POLL_MS = 3000, TRACE_MS = 5000;
+  const POLL_MS = 3000, TRACE_MS = 5000, HISTORY_MS = 60000, REPORT_MS = 60000;
   const ACTIVE = new Set(['working', 'idle', 'stalled']);
   const STATE_ORDER = { working: 0, idle: 1, stalled: 2, failed: 3, done: 4 };
+  const CHART_COLORS = ['var(--c-1)', 'var(--c-2)', 'var(--c-3)', 'var(--c-4)', 'var(--c-5)', 'var(--c-6)'];
 
+  function safeGet(key) {
+    try { return localStorage.getItem(key); } catch (e) { return null; }
+  }
+  function safeSet(key, val) {
+    try { localStorage.setItem(key, val); } catch (e) { /* storage blocked */ }
+  }
+  function savedView() {
+    const v = safeGet('ao.view');
+    return v === 'office' || v === 'studio' || v === 'reports' ? v : 'office';
+  }
   function loadSet(key) {
     try { const v = JSON.parse(localStorage.getItem(key) || '[]'); return new Set(Array.isArray(v) ? v : []); }
     catch (e) { return new Set(); }
@@ -25,14 +36,18 @@
     try { localStorage.setItem(key, JSON.stringify(obj)); } catch (e) { /* storage blocked */ }
   }
   const S = {
-    data: null, lastOk: 0, error: false, paused: false, view: 'office',
-    hours: +(localStorage.getItem('ao.hours') || 24), showDone: localStorage.getItem('ao.done') === '1',
+    data: null, lastOk: 0, error: false, paused: false, view: savedView(),
+    hours: +(safeGet('ao.hours') || 24), showDone: safeGet('ao.done') === '1',
     q: '', tool: 'all', openRooms: new Set(), openRows: new Set(), openKids: new Set(),
     closedRooms: loadSet('ao.closed'), openQuiet: loadSet('ao.open'), closedQuiet: new Set(),
-    dismissed: loadMap('ao.dismissed'),
+    dismissed: loadMap('ao.dismissed'), dismissedQuotas: loadMap('ao.quotaDismiss'),
+    notify: safeGet('ao.notify') === '1',
     sel: null, trace: null, traceFor: null, tab: 'activity',
-    lang: (window.LANGS.some((l) => l.id === localStorage.getItem('ao.lang')) && localStorage.getItem('ao.lang')) || 'en',
-    topo: localStorage.getItem('ao.topo') !== '0',
+    lang: (window.LANGS.some((l) => l.id === safeGet('ao.lang')) && safeGet('ao.lang')) || 'en',
+    topo: safeGet('ao.topo') !== '0',
+    history: null, historyAt: 0, historyErr: false, historyLoading: false,
+    report: null, reportDay: '', reportAt: 0, reportErr: false, reportLoading: false,
+    reportClosedWs: new Set(),
   };
   function isDismissed(s) {
     if (!s || s.state !== 'failed') return false;
@@ -65,7 +80,12 @@
     const sessions = S.data.sessions.map((s) => (isDismissed(s) ? { ...s, state: 'done', ended_badly: true } : s));
     return { ...S.data, sessions };
   }
-  let studio = null, studioLoading = false, pollTimer = null, traceTimer = null;
+  let studio = null, studioLoading = false, pollTimer = null, traceTimer = null, reportsTimer = null;
+  let prevStates = null, prevLowQuotas = null;
+  const notifiedKeys = new Set();
+  let demoSimScheduled = false, demoSimDone = false, demoSimTimer = null;
+  let copiedTimer = null, repCopied = false;
+  let quotaPlotMeta = null;
 
   // ---------------------------------------------------------------- text and formatting
   function t(key, vars) {
@@ -153,12 +173,18 @@
         if (!r.ok) throw new Error(r.status);
         S.data = await r.json(); S.lastOk = Date.now(); S.error = false;
         pruneDismissed();
+        checkNotifications();
         render();
       } catch (e) { S.error = true; renderLive(); }
     }
     pollTimer = setTimeout(poll, POLL_MS);
   }
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) {
+      poll();
+      if (S.view === 'reports') loadReports();
+    }
+  });
   setInterval(renderLive, 1000);
 
   function byId(id) { return S.data && S.data.sessions.find((s) => s.id === id); }
@@ -173,8 +199,9 @@
 
   // ---------------------------------------------------------------- render
   function render() {
-    renderLive(); renderKpis(); renderChips(); renderTopo(); renderRooms(); renderSide();
+    renderLive(); renderKpis(); renderQuotaBanner(); renderChips(); renderTopo(); renderRooms(); renderSide();
     if (studio) studio.update(studioData());
+    if (S.view === 'reports') renderReports();
   }
   function renderLive() {
     const el = $('live');
@@ -596,6 +623,20 @@
 
   const CHEV = '<svg class="chev" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M4 2.5 7.5 6 4 9.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const WARN_IC = '<svg class="warn-ic" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 2.2 14.2 13.2H1.8Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M8 6.2v3.3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="11.4" r="0.85" fill="currentColor"/></svg>';
+  const FOLDER_IC = '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4.2A1.2 1.2 0 0 1 3.2 3h3l1.3 1.5h5.3A1.2 1.2 0 0 1 14 5.7v6.1A1.2 1.2 0 0 1 12.8 13H3.2A1.2 1.2 0 0 1 2 11.8Z"/></svg>';
+  const TERM_IC = '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="12" height="10" rx="1.6"/><path d="M5 6.5 7.2 8.2 5 9.9M8.5 10h2.5"/></svg>';
+  const CLOSE_IC = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6"/></svg>';
+  const PREV_IC = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5 5.5 8 10 12.5"/></svg>';
+  const NEXT_IC = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5 10.5 8 6 12.5"/></svg>';
+  function canOpenSession(s) {
+    return !!(S.data && S.data.can_open && s && (s.cwd || (s.workspace && s.workspace !== '~')));
+  }
+  function openBtnsHtml(s, cls) {
+    if (!canOpenSession(s)) return '';
+    const fLbl = t('open.folder'), tLbl = t('open.terminal');
+    return '<button type="button" class="' + cls + '" data-open-id="' + esc(s.id) + '" data-open-what="folder" aria-label="' + esc(fLbl) + '" title="' + esc(fLbl) + '">' + FOLDER_IC + '</button>' +
+      '<button type="button" class="' + cls + '" data-open-id="' + esc(s.id) + '" data-open-what="terminal" aria-label="' + esc(tLbl) + '" title="' + esc(tLbl) + '">' + TERM_IC + '</button>';
+  }
   // wrap already-escaped single-line text so fitMarquees() can slide it when it overflows
   const mq = (html) => '<span class="mq">' + html + '</span>';
   function subsPill(list, open) {
@@ -677,6 +718,7 @@
       (!exp && subText ? '<div class="agent-now' + subCls + '">' + mq(esc(subText)) + '</div>' : '') +
       '</div>' +
       '<div class="agent-facts">' +
+      (canOpenSession(s) ? '<span class="row-acts">' + openBtnsHtml(s, 'row-act-btn') + '</span>' : '') +
       (mName ? '<span class="fact-model ' + vClass(s.vendor) + '" title="' + esc(s.model) + '">' + mq(esc(mName)) + '</span>' : '') +
       '<span class="fact-time' + (quietRight ? ' stalled' : '') + '" title="' + esc(timeTip) + '">' + esc(timeText) + '</span>' +
       '</div>' +
@@ -733,9 +775,13 @@
     for (const w of wins) {
       const name = w.label || t('quota.' + w.window);
       const pct = w.left_pct;
-      h += '<div class="win"><div class="name">' + esc(name) + '</div>';
+      const isLow = !!w.low;
+      const isCrit = pct != null && (pct <= 0 || (isLow && pct < 3));
+      h += '<div class="win' + (isLow ? ' win-low' : '') + (isCrit ? ' win-crit' : '') + '"><div class="name">' +
+        (isLow ? '<span title="' + esc(t('quota.lowBadge')) + '">' + WARN_IC + '</span>' : '') +
+        '<span>' + esc(name) + '</span></div>';
       if (pct != null) {
-        const cls = pct <= 0 ? 'out' : pct < 20 ? 'low' : '';
+        const cls = isCrit ? 'out' : (isLow || pct < 20) ? 'low' : '';
         h += '<div style="display:grid;grid-template-columns:1fr 70px;gap:10px;align-items:center"><div class="meter"><i class="' + cls + '" style="width:' + Math.max(0, Math.min(100, pct)) + '%"></i></div><div class="pct">' +
           esc(pct <= 0 ? t('quota.reached') : t('quota.left', { p: Math.round(pct) })) + '</div></div>';
       } else {
@@ -781,7 +827,8 @@
     const dismissBtn = st === 'failed'
       ? '<button class="btn small dismiss-btn" type="button" data-dismiss="' + esc(s.id) + '" title="' + esc(t('row.dismiss.tip')) + '">' + esc(t('row.dismiss')) + '</button>'
       : '';
-    let h = '<button class="btn" id="back">← ' + esc(t('insp.back')) + '</button>' +
+    let h = '<div class="insp-top"><button class="btn" id="back">← ' + esc(t('insp.back')) + '</button>' +
+      (canOpenSession(s) ? '<div class="insp-acts">' + openBtnsHtml(s, 'btn icon') + '</div>' : '') + '</div>' +
       '<div class="insp-head" style="margin-top:14px"><span class="dot ' + esc(st) + '" style="margin-top:8px"></span><h2>' + esc(s.label || s.name) + (s.role ? ' <span style="color:var(--ink-2);font-weight:400">' + esc(s.role) + '</span>' : '') + '</h2></div>' +
       '<div class="insp-state' + (endedBadly ? ' ended-badly' : '') + '">' + (endedBadly ? WARN_IC : '') + '<span>' + esc(t('state.' + st) + (s.state_why ? ': ' + s.state_why : '')) + '</span>' + dismissBtn + '</div>' +
       (s.task ? '<div class="insp-task">' + esc(S.trace && S.traceFor === s.id && S.trace.task_full ? S.trace.task_full : s.task) + '</div>' : '') +
@@ -835,10 +882,14 @@
     const ae = document.activeElement, ds = ae && ae.dataset;
     let sel = null;
     if (ds && el.contains(ae)) {
-      if (ds.id) sel = '[data-id="' + CSS.escape(ds.id) + '"]';
+      if (ds.openId && ds.openWhat) sel = '[data-open-id="' + CSS.escape(ds.openId) + '"][data-open-what="' + CSS.escape(ds.openWhat) + '"]';
+      else if (ds.id) sel = '[data-id="' + CSS.escape(ds.id) + '"]';
       else if (ds.toggleRoom) sel = '[data-toggle-room="' + CSS.escape(ds.toggleRoom) + '"]';
       else if (ds.more) sel = '[data-more="' + CSS.escape(ds.more) + '"]';
       else if (ds.kids) sel = '[data-kids="' + CSS.escape(ds.kids) + '"]';
+      else if (ds.repWs) sel = '[data-rep-ws="' + CSS.escape(ds.repWs) + '"]';
+      else if (ds.repAgent) sel = '[data-rep-agent="' + CSS.escape(ds.repAgent) + '"]';
+      else if (ds.dayStep) sel = '[data-day-step="' + CSS.escape(ds.dayStep) + '"]';
     }
     el.innerHTML = html; el._html = html;
     if (sel) {
@@ -869,20 +920,827 @@
       } else if (box.dataset.mqTitle) { box.removeAttribute('title'); delete box.dataset.mqTitle; }
     }
   }
-  // re-measure after the layout width changes or the Office view comes back (hidden elements measure as zero)
+  // re-measure after the layout width changes or a view comes back (hidden elements measure as zero)
   function refit() {
-    if (S.view !== 'office') return;
-    fitMarquees($('rooms')); fitMarquees($('side')); fitSvgText($('topo'));
+    if (S.view === 'office') {
+      fitMarquees($('rooms')); fitMarquees($('side')); fitSvgText($('topo'));
+    } else if (S.view === 'reports') {
+      fitMarquees($('reports')); fitSvgText($('reports'));
+    }
   }
   let refitTimer = 0;
   window.addEventListener('resize', () => { clearTimeout(refitTimer); refitTimer = setTimeout(refit, 150); });
 
-  // ---------------------------------------------------------------- studio (loaded and run only while it is shown)
+  function focusAgent(id) {
+    if (!id || !S.data) return;
+    if (S.view !== 'office') setView('office');
+    if (S.sel === id) { renderSide(); $('side').scrollTop = 0; }
+    else select(id);
+  }
+
+  // ---------------------------------------------------------------- toasts & desktop notifications
+  function showToast(opts) {
+    const o = typeof opts === 'string' ? { msg: opts } : (opts || {});
+    const host = $('toasts');
+    if (!host) return;
+    while (host.children.length >= 4) host.firstElementChild.remove();
+    const el = document.createElement('div');
+    el.className = 'toast' + (o.tone ? ' ' + o.tone : '') + (o.onClick ? ' clickable' : '');
+    el.setAttribute('role', 'status');
+    const body = document.createElement('div');
+    body.className = 'toast-body';
+    if (o.title) {
+      const b = document.createElement('span');
+      b.className = 'toast-title';
+      b.textContent = o.title;
+      body.appendChild(b);
+    }
+    if (o.msg) {
+      const sp = document.createElement('span');
+      sp.className = 'toast-msg';
+      sp.textContent = o.msg;
+      body.appendChild(sp);
+    }
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'toast-close';
+    close.setAttribute('aria-label', t('studio.close'));
+    close.innerHTML = CLOSE_IC;
+    let timer = null;
+    const remove = () => { clearTimeout(timer); if (el.parentNode) el.remove(); };
+    close.onclick = (e) => { e.stopPropagation(); remove(); };
+    if (o.onClick) {
+      el.tabIndex = 0;
+      el.onclick = () => { o.onClick(); remove(); };
+      el.onkeydown = (e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); o.onClick(); remove(); }
+        else if (e.key === 'Escape') { e.preventDefault(); remove(); }
+      };
+    }
+    el.appendChild(body);
+    el.appendChild(close);
+    host.appendChild(el);
+    timer = setTimeout(remove, o.duration || 6500);
+  }
+
+  function notifPerm() {
+    return typeof Notification !== 'undefined' ? Notification.permission : 'unsupported';
+  }
+  function notifActive() {
+    // in-page toasts still work when the browser blocks system notifications
+    return !!S.notify;
+  }
+  function renderNotifyBtn() {
+    const btn = $('notifyBtn');
+    if (!btn) return;
+    const perm = notifPerm();
+    const denied = perm === 'denied';
+    const on = !!S.notify;
+    btn.setAttribute('aria-pressed', String(on));
+    btn.classList.toggle('denied', denied);
+    btn.setAttribute('aria-label', t('notify.label'));
+    btn.title = denied ? t('notify.deniedTip') : on ? t('notify.onTip') : t('notify.offTip');
+  }
+  function fireNotification(ev) {
+    if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      try {
+        const n = new Notification(ev.title, { body: ev.body, tag: ev.tag });
+        n.onclick = () => {
+          try { window.focus(); } catch (e) { /* ignore */ }
+          if (ev.id) focusAgent(ev.id);
+          try { n.close(); } catch (e) { /* ignore */ }
+        };
+      } catch (e) { /* Notification blocked */ }
+    }
+    if (!document.hidden) {
+      showToast({
+        title: ev.title,
+        msg: ev.body,
+        tone: ev.tone || '',
+        onClick: ev.id ? () => focusAgent(ev.id) : null,
+      });
+    }
+  }
+  function runDemoNotification() {
+    if (demoSimDone || !S.data || !S.data.demo || !notifActive()) return;
+    demoSimDone = true;
+    const s = S.data.sessions.find((x) => !x.parent && effState(x) === 'working') || S.data.sessions[0];
+    if (!s) return;
+    const w = S.data.workspaces.find((x) => x.id === (s.workspace || '~'));
+    const ws = !w || w.id === '~' ? t('room.unknown') : w.name;
+    const body = t('notify.bodyWhy', { ws, state: t('state.stalled'), why: t('room.why.perm') });
+    fireNotification({ tag: s.id, title: sessionTitle(s), body, id: s.id, tone: 'warn' });
+  }
+  function checkNotifications() {
+    if (!S.data) return;
+    const curStates = new Map();
+    for (const s of S.data.sessions) curStates.set(s.id, effState(s));
+    const lowEntries = lowQuotaEntries();
+    const curLow = new Set(lowEntries.map((e) => e.key));
+    if (prevStates === null) {
+      prevStates = curStates;
+      prevLowQuotas = curLow;
+      if (S.data.demo && !demoSimScheduled) {
+        demoSimScheduled = true;
+        demoSimTimer = setTimeout(runDemoNotification, 6000);
+      }
+      return;
+    }
+    const events = [];
+    const wsNames = new Map(S.data.workspaces.map((w) => [w.id, w.id === '~' ? t('room.unknown') : w.name]));
+    for (const s of S.data.sessions) {
+      const st = effState(s);
+      const prev = prevStates.get(s.id);
+      if (prev !== st && (st === 'stalled' || st === 'idle' || st === 'failed')) {
+        const nKey = s.id + ':' + st;
+        if (!notifiedKeys.has(nKey)) {
+          const ws = wsNames.get(s.workspace || '~') || t('room.unknown');
+          const why = String(s.state_why || '').trim();
+          const body = why
+            ? t('notify.bodyWhy', { ws, state: t('state.' + st), why })
+            : t('notify.bodyState', { ws, state: t('state.' + st) });
+          events.push({
+            nKey, tag: s.id, title: sessionTitle(s), body, id: s.id,
+            tone: st === 'failed' ? 'failed' : st === 'stalled' ? 'warn' : '',
+          });
+        }
+      }
+    }
+    for (const e of lowEntries) {
+      if (!prevLowQuotas.has(e.key)) {
+        const nKey = 'quota:' + e.key + ':' + e.resetsAt;
+        if (!notifiedKeys.has(nKey)) {
+          events.push({
+            nKey, tag: 'quota:' + e.key, title: quotaWinLabel(e.q, e.w),
+            body: quotaWarnMessage(e.q, e.w), id: null,
+            tone: e.pct != null && e.pct < 3 ? 'failed' : 'warn',
+          });
+        }
+      }
+    }
+    prevStates = curStates;
+    prevLowQuotas = curLow;
+    if (!notifActive() || !events.length) return;
+    for (const ev of events) notifiedKeys.add(ev.nKey);
+    const shown = events.slice(0, 3);
+    for (const ev of shown) fireNotification(ev);
+    if (events.length > 3) {
+      fireNotification({
+        tag: 'ao-more', title: 'Agent Office',
+        body: t('notify.more', { n: events.length - 3 }), id: null, tone: 'warn',
+      });
+    }
+  }
+
+  // ---------------------------------------------------------------- quota warning banner
+  function quotaWinKey(q, w, seen) {
+    const base = String(q.id || q.tool || 'quota') + ':' + String(w.window || 'other');
+    if (!seen || !seen.has(base)) return base;
+    const extra = String(w.label || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    if (extra && !seen.has(base + ':' + extra)) return base + ':' + extra;
+    let n = 2;
+    while (seen.has(base + ':' + n)) n++;
+    return base + ':' + n;
+  }
+  function quotaWinLabel(q, w) {
+    const winLabel = w.label || t('quota.' + (w.window || 'other'));
+    const provLabel = q.tool && q.label && q.label !== q.tool && String(q.id || '').includes(':')
+      ? q.tool + ' ' + q.label
+      : (q.tool || q.label || q.id || '');
+    return (provLabel ? provLabel + ' ' : '') + winLabel;
+  }
+  function quotaWarnMessage(q, w) {
+    const pct = Math.max(0, Math.round(w.left_pct || 0));
+    const rem = w.resets_at ? w.resets_at - now() : 0;
+    if (w.resets_at && rem >= 1000) {
+      return t('quota.warn', {
+        label: quotaWinLabel(q, w), p: pct,
+        time: resetTime(w.resets_at), in: t('quota.in', { d: dur(rem) }),
+      });
+    }
+    return t('quota.warnNoReset', { label: quotaWinLabel(q, w), p: pct });
+  }
+  function lowQuotaEntries() {
+    if (!S.data || !Array.isArray(S.data.quotas)) return [];
+    const out = [];
+    for (const q of S.data.quotas) {
+      const seen = new Set();
+      for (const w of q.windows || []) {
+        const key = quotaWinKey(q, w, seen);
+        seen.add(key);
+        if (w.low && w.left_pct != null) {
+          out.push({ key, q, w, resetsAt: w.resets_at || 0, pct: w.left_pct });
+        }
+      }
+    }
+    return out;
+  }
+  function pruneDismissedQuotas(entries) {
+    const activeByKey = new Map(entries.map((e) => [e.key, e]));
+    let changed = false;
+    const tNow = now();
+    for (const k of Object.keys(S.dismissedQuotas)) {
+      const savedTs = S.dismissedQuotas[k];
+      const cur = activeByKey.get(k);
+      if (!cur || (savedTs > 0 && (tNow >= savedTs || (cur.resetsAt && cur.resetsAt !== savedTs)))) {
+        delete S.dismissedQuotas[k];
+        changed = true;
+      }
+    }
+    if (changed) saveMap('ao.quotaDismiss', S.dismissedQuotas);
+  }
+  function isQuotaDismissed(e) {
+    if (!Object.prototype.hasOwnProperty.call(S.dismissedQuotas, e.key)) return false;
+    const saved = S.dismissedQuotas[e.key];
+    if (e.resetsAt) return saved === e.resetsAt && now() < e.resetsAt;
+    return saved === 0;
+  }
+  function renderQuotaBanner() {
+    const el = $('quotaBanner');
+    if (!el) return;
+    if (!S.data || S.view === 'reports') { el.hidden = true; return; }
+    const entries = lowQuotaEntries();
+    pruneDismissedQuotas(entries);
+    const active = entries.filter((e) => !isQuotaDismissed(e)).sort((a, b) => a.pct - b.pct);
+    if (!active.length) { el.hidden = true; return; }
+    const top = active[0];
+    const crit = top.pct != null && top.pct < 3;
+    el.classList.toggle('crit', crit);
+    const html = WARN_IC +
+      '<span class="qb-text">' + esc(quotaWarnMessage(top.q, top.w)) +
+      (active.length > 1 ? '<span class="qb-more">(+' + (active.length - 1) + ')</span>' : '') + '</span>' +
+      '<button type="button" class="qb-close" data-dismiss-quota="' + esc(top.key) + '" data-resets-at="' + esc(top.resetsAt) +
+      '" aria-label="' + esc(t('quota.dismiss')) + '" title="' + esc(t('quota.dismiss')) + '">' + CLOSE_IC + '</button>';
+    setHTML(el, html);
+    el.hidden = false;
+  }
+
+  // ---------------------------------------------------------------- open folder / terminal
+  async function openAgentPath(id, what) {
+    if (!id || (what !== 'folder' && what !== 'terminal')) return;
+    try {
+      const r = await fetch('api/open', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Agent-Office': '1' },
+        body: JSON.stringify({ id, what }),
+      });
+      let data = null;
+      try { data = await r.json(); } catch (e) { /* non-json */ }
+      if (r.ok && data && data.ok) {
+        const msg = t(data.demo ? 'open.demo' : 'open.ok', { path: data.path || '' });
+        showToast({ msg, tone: data.demo ? '' : 'ok' });
+      } else {
+        showToast({ msg: t('open.err', { err: (data && data.error) || String(r.status) }), tone: 'failed' });
+      }
+    } catch (e) {
+      showToast({ msg: t('open.err', { err: (e && e.message) || String(e) }), tone: 'failed' });
+    }
+  }
+
+  // ---------------------------------------------------------------- Reports view (daily summary + weekly SVG charts)
+  function parseLocalDay(str) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(str || ''));
+    return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null;
+  }
+  function formatLocalDayStr(d) {
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+  function localDays7() {
+    if (S.history && Array.isArray(S.history.days) && S.history.days.length) return S.history.days;
+    const base = new Date(now());
+    const out = [];
+    for (let i = 6; i >= 0; i--) out.push(formatLocalDayStr(new Date(base.getFullYear(), base.getMonth(), base.getDate() - i)));
+    return out;
+  }
+  function fmtDayShort(str) {
+    const d = parseLocalDay(str);
+    return d ? d.toLocaleDateString(locale(), { weekday: 'short', day: 'numeric' }) : str;
+  }
+  function fmtDayMedium(str) {
+    const d = parseLocalDay(str);
+    return d ? d.toLocaleDateString(locale(), { weekday: 'short', day: 'numeric', month: 'short' }) : str;
+  }
+  function niceMax(v) {
+    if (!v || v <= 0) return 1;
+    const exp = Math.pow(10, Math.floor(Math.log10(v)));
+    const f = v / exp;
+    for (const s of [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (f <= s) return s * exp;
+    return 10 * exp;
+  }
+  function vendorColor(vendor, idx) {
+    if (vendor === 'anthropic') return 'var(--v-anthropic)';
+    if (vendor === 'openai') return 'var(--v-openai)';
+    if (vendor === 'google') return 'var(--v-google)';
+    if (vendor === 'other') return 'var(--v-other)';
+    return CHART_COLORS[(idx || 0) % CHART_COLORS.length];
+  }
+
+  async function loadReports(opts) {
+    clearTimeout(reportsTimer);
+    if (S.view !== 'reports') return;
+    opts = opts || {};
+    const nowMs = Date.now();
+    const allowBg = !S.paused && !document.hidden;
+    const needHistory = !S.historyLoading && (!S.history || (allowBg && nowMs - S.historyAt >= HISTORY_MS));
+    const days = localDays7();
+    const targetDay = (S.reportDay && days.includes(S.reportDay)) ? S.reportDay : days[days.length - 1];
+    if (!S.reportDay) S.reportDay = targetDay;
+    const needReport = !S.reportLoading && (opts.forceReport || !S.report || S.report.day !== targetDay || (allowBg && nowMs - S.reportAt >= REPORT_MS));
+
+    if (needHistory) {
+      S.historyLoading = true;
+      fetch('api/history', { cache: 'no-store' })
+        .then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
+        .then((h) => {
+          S.history = h; S.historyAt = Date.now(); S.historyErr = false;
+          if (h && Array.isArray(h.days) && h.days.length && (!S.reportDay || !h.days.includes(S.reportDay))) {
+            S.reportDay = h.days[h.days.length - 1];
+          }
+        })
+        .catch(() => { S.historyErr = true; })
+        .finally(() => { S.historyLoading = false; if (S.view === 'reports') renderReports(); });
+    }
+    if (needReport) {
+      S.reportLoading = true;
+      const reqDay = targetDay;
+      fetch('api/report?day=' + encodeURIComponent(reqDay), { cache: 'no-store' })
+        .then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
+        .then((rep) => {
+          if (S.reportDay === reqDay || !S.reportDay) {
+            S.report = rep; S.reportDay = rep.day; S.reportAt = Date.now(); S.reportErr = false;
+          }
+        })
+        .catch(() => { if (S.reportDay === reqDay) S.reportErr = true; })
+        .finally(() => { S.reportLoading = false; if (S.view === 'reports') renderReports(); });
+    }
+    if (S.view === 'reports') {
+      reportsTimer = setTimeout(() => {
+        if (S.view === 'reports' && !S.paused && !document.hidden) loadReports();
+      }, REPORT_MS);
+    }
+  }
+  function stepReportDay(delta) {
+    const days = localDays7();
+    const cur = S.reportDay || (S.report && S.report.day) || days[days.length - 1];
+    let idx = days.indexOf(cur);
+    if (idx < 0) idx = days.length - 1;
+    const next = idx + delta;
+    if (next < 0 || next >= days.length) return;
+    S.reportDay = days[next];
+    repCopied = false;
+    clearTimeout(copiedTimer);
+    renderReports();
+    loadReports({ forceReport: true });
+  }
+  async function copyReportMarkdown() {
+    if (!S.report || !S.report.markdown) return;
+    const text = S.report.markdown;
+    let ok = false;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      try { await navigator.clipboard.writeText(text); ok = true; } catch (e) { /* fallback */ }
+    }
+    if (!ok) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand('copy');
+        ta.remove();
+      } catch (e) { ok = false; }
+    }
+    if (ok) {
+      repCopied = true;
+      clearTimeout(copiedTimer);
+      renderReports();
+      copiedTimer = setTimeout(() => { repCopied = false; if (S.view === 'reports') renderReports(); }, 2000);
+    }
+  }
+  function downloadReportMarkdown() {
+    if (!S.report || !S.report.markdown) return;
+    const blob = new Blob([S.report.markdown], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'agent-office-' + (S.report.day || 'report') + '.md';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function renderDailyReport() {
+    const days = localDays7();
+    const curDay = S.reportDay || (S.report && S.report.day) || days[days.length - 1];
+    const idx = Math.max(0, days.indexOf(curDay));
+    const isToday = idx === days.length - 1;
+    const canPrev = idx > 0;
+    const canNext = idx < days.length - 1;
+    const R = S.report && S.report.day === curDay ? S.report : null;
+    const hasMd = !!(R && R.markdown);
+
+    let h = '<div class="rep-head"><h2>' + esc(t('rep.daily')) + '</h2>' +
+      '<div class="rep-controls">' +
+        '<div class="rep-day-nav" role="group" aria-label="' + esc(t('rep.dayNav')) + '">' +
+          '<button type="button" data-day-step="-1" aria-label="' + esc(t('rep.prevDay')) + '" title="' + esc(t('rep.prevDay')) + '"' + (canPrev ? '' : ' disabled') + '>' + PREV_IC + '</button>' +
+          '<span class="rep-day-label" title="' + esc(curDay) + '">' + esc(fmtDayMedium(curDay)) +
+            (isToday ? '<span class="rep-today-tag">' + esc(t('rep.today')) + '</span>' : '') + '</span>' +
+          '<button type="button" data-day-step="1" aria-label="' + esc(t('rep.nextDay')) + '" title="' + esc(t('rep.nextDay')) + '"' + (canNext ? '' : ' disabled') + '>' + NEXT_IC + '</button>' +
+        '</div>' +
+        '<div class="rep-export">' +
+          '<button type="button" class="btn small' + (repCopied ? ' copied' : '') + '" id="repCopyMd"' + (hasMd ? '' : ' disabled') + '>' + esc(t(repCopied ? 'rep.copied' : 'rep.copyMd')) + '</button>' +
+          '<button type="button" class="btn small" id="repDlMd"' + (hasMd ? '' : ' disabled') + '>' + esc(t('rep.downloadMd')) + '</button>' +
+        '</div>' +
+      '</div></div>';
+
+    if (S.reportErr && !R) {
+      return h + '<div class="card empty-card">' + esc(t('rep.error')) + '</div>';
+    }
+    if (!R) {
+      return h + '<div class="card empty-card">' + esc(t('rep.loading')) + '</div>';
+    }
+    const T = R.totals || { tokens: 0, agents: 0, workspaces: 0, done: 0, failed: 0, active: 0 };
+    h += '<div class="rep-summary-strip">' +
+      '<p class="rep-summary-line">' + esc(t('rep.totals', { tokens: num(T.tokens), agents: T.agents, projects: T.workspaces })) + '</p>' +
+      '<div class="rep-figures">' +
+        '<div class="rep-fig"><b>' + esc(num(T.tokens)) + '</b><span>' + esc(t('rep.statTokens')) + '</span></div>' +
+        '<div class="rep-fig"><b>' + esc(T.agents) + '</b><span>' + esc(t('rep.statAgents')) + '</span></div>' +
+        '<div class="rep-fig"><b>' + esc(T.workspaces) + '</b><span>' + esc(t('rep.statProjects')) + '</span></div>' +
+        '<div class="rep-fig done"><b>' + esc(T.done) + '</b><span>' + esc(t('rep.statDone')) + '</span></div>' +
+        '<div class="rep-fig' + (T.failed ? ' failed' : '') + '"><b>' + esc(T.failed) + '</b><span>' + esc(t('rep.statFailed')) + '</span></div>' +
+      '</div></div>';
+
+    if (!R.workspaces || !R.workspaces.length) {
+      return h + '<div class="card empty-card">' + esc(t('rep.noActivity')) + '</div>';
+    }
+
+    let wsHtml = '';
+    for (const w of R.workspaces) {
+      const wsName = w.id === '~' ? t('room.unknown') : w.name;
+      const expanded = !S.reportClosedWs.has(w.id);
+      const countLbl = w.agents.length === 1 ? t('room.agent') : t('room.agents', { n: w.agents.length });
+      let agentsHtml = '';
+      if (expanded) {
+        for (const a of w.agents) {
+          const mName = modelName(a.model);
+          const toolModel = mName ? a.tool + ' · ' + mName : a.tool;
+          const vCls = vClass(vendorOfModel(a.model));
+          const t1 = a.first ? hhmm(new Date(a.first)) : '';
+          const t2 = a.last ? hhmm(new Date(a.last)) : '';
+          const range = t1 && t2 && t1 !== t2 ? t1 + '–' + t2 : (t2 || t1);
+          const rangeTip = [a.first ? fullTime(a.first) : '', a.last && a.last !== a.first ? fullTime(a.last) : ''].filter(Boolean).join(' – ');
+          const stateLbl = t('state.' + a.state);
+          agentsHtml += '<button type="button" class="rep-agent mqs" data-rep-agent="' + esc(a.id) + '">' +
+            '<span class="rep-agent-top">' +
+              '<span class="mark ' + esc(a.state) + '" aria-hidden="true"></span>' +
+              '<span class="rep-agent-name">' + mq(esc(a.label || a.tool)) + '</span>' +
+              '<span class="rep-state-chip ' + esc(a.state) + '">' + esc(stateLbl) + '</span>' +
+              '<span class="rep-agent-meta">' +
+                '<span class="rep-agent-tool ' + vCls + '" title="' + esc(a.model || a.tool) + '">' + esc(toolModel) + '</span>' +
+                '<span class="rep-agent-tok">' + esc(num(a.tokens)) + '</span>' +
+                (range ? '<span title="' + esc(rangeTip) + '">' + esc(range) + '</span>' : '') +
+              '</span>' +
+            '</span>' +
+            (a.task ? '<span class="rep-agent-task">' + mq(esc(a.task)) + '</span>' : '') +
+            (a.state === 'failed' && a.why ? '<span class="rep-agent-why">' + mq(esc(a.why)) + '</span>' : '') +
+          '</button>';
+        }
+      }
+      wsHtml += '<section class="rep-ws ' + (expanded ? 'open' : 'closed') + '">' +
+        '<button type="button" class="rep-ws-head" data-rep-ws="' + esc(w.id) + '" aria-expanded="' + expanded + '">' +
+          '<span class="rep-ws-title">' +
+            '<span class="rep-ws-chev" aria-hidden="true">' + CHEV + '</span>' +
+            '<span class="rep-ws-name">' + esc(wsName) + '</span>' +
+          '</span>' +
+          '<span class="rep-ws-meta"><span>' + esc(countLbl) + '</span><span class="rep-ws-tok">' + esc(num(w.tokens)) + '</span></span>' +
+        '</button>' +
+        (expanded ? '<div class="rep-agents" role="list">' + agentsHtml + '</div>' : '') +
+      '</section>';
+    }
+    return h + '<div class="rep-ws-list">' + wsHtml + '</div>';
+  }
+
+  function svgStackedByProject(H) {
+    const days = H.days || [];
+    const list = (H.by_workspace || []).filter((w) => w.total > 0);
+    if (!days.length || !list.length) return '<p class="rep-empty">' + esc(t('rep.emptyWeek')) + '</p>';
+    const series = list.slice(0, 6).map((w, i) => ({
+      name: w.id === '~' ? t('room.unknown') : w.name,
+      tokens: w.tokens || [],
+      total: w.total || 0,
+      color: CHART_COLORS[i % CHART_COLORS.length],
+    }));
+    if (list.length > 6) {
+      const otherTok = new Array(days.length).fill(0);
+      let otherTot = 0;
+      for (const w of list.slice(6)) {
+        for (let i = 0; i < days.length; i++) otherTok[i] += (w.tokens && w.tokens[i]) || 0;
+        otherTot += w.total || 0;
+      }
+      if (otherTot > 0) series.push({ name: t('rep.other'), tokens: otherTok, total: otherTot, color: 'var(--c-other)' });
+    }
+    const dayTotals = days.map((_, i) => series.reduce((acc, s) => acc + (s.tokens[i] || 0), 0));
+    const maxY = niceMax(Math.max(...dayTotals, 1));
+    const W = 560, Hh = 216, L = 52, R = 12, T = 14, B = 30, pw = W - L - R, ph = Hh - T - B;
+    const slotW = pw / days.length;
+    const barW = Math.min(42, Math.max(14, slotW * 0.6));
+    let svg = '<svg viewBox="0 0 ' + W + ' ' + Hh + '" role="img" aria-label="' + esc(t('rep.chartWs')) + '">';
+    for (const frac of [0, 0.5, 1]) {
+      const y = T + ph * (1 - frac);
+      svg += '<line x1="' + L + '" y1="' + y.toFixed(1) + '" x2="' + (W - R) + '" y2="' + y.toFixed(1) + '" class="ch-grid"/>' +
+        '<text x="' + (L - 7) + '" y="' + (y + 3.5).toFixed(1) + '" text-anchor="end" class="ch-axis">' + esc(num(maxY * frac)) + '</text>';
+    }
+    for (let i = 0; i < days.length; i++) {
+      const cx = L + slotW * (i + 0.5);
+      const bx = cx - barW / 2;
+      let yCur = T + ph;
+      const dayLbl = fmtDayMedium(days[i]);
+      for (let j = 0; j < series.length; j++) {
+        const val = series[j].tokens[i] || 0;
+        if (!val) continue;
+        const bh = Math.max(1.5, (val / maxY) * ph);
+        yCur -= bh;
+        const tip = series[j].name + '\n' + dayLbl + ': ' + num(val) + '\n' + t('rep.total') + ': ' + num(dayTotals[i]);
+        svg += '<rect class="ch-seg" tabindex="0" role="img" aria-label="' + esc(tip.replace(/\n/g, ', ')) + '" data-tip="' + esc(tip) +
+          '" x="' + bx.toFixed(1) + '" y="' + yCur.toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + bh.toFixed(1) +
+          '" rx="1.5" fill="' + series[j].color + '"/>';
+      }
+      svg += '<text x="' + cx.toFixed(1) + '" y="' + (Hh - 10) + '" text-anchor="middle" class="ch-axis">' + esc(fmtDayShort(days[i])) + '</text>';
+    }
+    svg += '</svg>';
+    const leg = '<div class="rep-legend">' + series.map((s) =>
+      '<span class="rep-leg-item"><i class="rep-leg-sw" style="background:' + s.color + '"></i>' +
+      '<span class="rep-leg-name" title="' + esc(s.name) + '">' + esc(s.name) + '</span>' +
+      '<span class="rep-leg-val">' + esc(num(s.total)) + '</span></span>'
+    ).join('') + '</div>';
+    return '<div class="rep-chart">' + svg + '</div>' + leg;
+  }
+
+  function svgTopAgents(H) {
+    const items = (H.top_agents || []).filter((a) => a.total > 0).slice(0, 10);
+    if (!items.length) return '<p class="rep-empty">' + esc(t('rep.emptyAgents')) + '</p>';
+    const maxX = niceMax(Math.max(...items.map((a) => a.total), 1));
+    const W = 560, L = 148, R = 56, T = 8, B = 28, rowH = 26, pw = W - L - R;
+    const ph = items.length * rowH;
+    const Hh = T + ph + B;
+    let svg = '<svg viewBox="0 0 ' + W + ' ' + Hh + '" role="img" aria-label="' + esc(t('rep.chartAgents')) + '">';
+    for (const frac of [0, 0.5, 1]) {
+      const x = L + pw * frac;
+      svg += '<line x1="' + x.toFixed(1) + '" y1="' + T + '" x2="' + x.toFixed(1) + '" y2="' + (T + ph) + '" class="ch-grid"/>' +
+        '<text x="' + x.toFixed(1) + '" y="' + (Hh - 8) + '" text-anchor="middle" class="ch-axis">' + esc(num(maxX * frac)) + '</text>';
+    }
+    const vendorsSeen = new Map();
+    items.forEach((a, idx) => {
+      const y = T + idx * rowH;
+      const bw = Math.max(2, (a.total / maxX) * pw);
+      const v = vendorOfModel(a.model);
+      const col = vendorColor(v, idx);
+      if (!vendorsSeen.has(v)) vendorsSeen.set(v, col);
+      const wsName = a.workspace === '~' ? t('room.unknown') : (a.workspace_name || '');
+      const mName = modelName(a.model);
+      const tip = (a.label || a.tool) + (wsName ? ' · ' + wsName : '') + '\n' +
+        (mName ? a.tool + ' · ' + mName : a.tool) + '\n' + num(a.total) + ' ' + t('row.tokens');
+      svg += '<g class="ch-bar-row" tabindex="0" role="button" data-rep-agent="' + esc(a.id) + '" data-tip="' + esc(tip) +
+        '" aria-label="' + esc((a.label || a.tool) + ', ' + num(a.total)) + '">' +
+        '<text x="' + (L - 8) + '" y="' + (y + 16.5) + '" text-anchor="end" class="ch-label"><tspan data-fit="' + (L - 14) + '" data-full="' + esc(a.label || a.tool) + '">' + esc(a.label || a.tool) + '</tspan></text>' +
+        '<rect x="' + L + '" y="' + (y + 5) + '" width="' + bw.toFixed(1) + '" height="15" rx="3" fill="' + col + '"/>' +
+        '<text x="' + (L + bw + 6).toFixed(1) + '" y="' + (y + 16.5) + '" class="ch-val">' + esc(num(a.total)) + '</text>' +
+      '</g>';
+    });
+    svg += '</svg>';
+    const vLbl = { anthropic: 'Claude', openai: 'GPT', google: 'Gemini', other: t('rep.other') };
+    const leg = '<div class="rep-legend">' + [...vendorsSeen.entries()].map(([v, col]) =>
+      '<span class="rep-leg-item"><i class="rep-leg-sw" style="background:' + col + '"></i><span class="rep-leg-name">' + esc(vLbl[v] || v) + '</span></span>'
+    ).join('') + '</div>';
+    return '<div class="rep-chart">' + svg + '</div>' + leg;
+  }
+
+  function svgByVendor(H) {
+    const days = H.days || [];
+    const vendors = (H.by_vendor || []).filter((v) => v.total > 0);
+    if (!days.length || !vendors.length) return '<p class="rep-empty">' + esc(t('rep.emptyWeek')) + '</p>';
+    let maxVal = 1;
+    for (const v of vendors) for (const x of v.tokens || []) if (x > maxVal) maxVal = x;
+    const maxY = niceMax(maxVal);
+    const W = 560, Hh = 216, L = 52, R = 12, T = 14, B = 30, pw = W - L - R, ph = Hh - T - B;
+    const slotW = pw / days.length;
+    const grpW = Math.min(54, slotW * 0.74);
+    const gap = vendors.length > 1 ? 2 : 0;
+    const barW = Math.max(4, (grpW - gap * (vendors.length - 1)) / vendors.length);
+    let svg = '<svg viewBox="0 0 ' + W + ' ' + Hh + '" role="img" aria-label="' + esc(t('rep.chartVendor')) + '">';
+    for (const frac of [0, 0.5, 1]) {
+      const y = T + ph * (1 - frac);
+      svg += '<line x1="' + L + '" y1="' + y.toFixed(1) + '" x2="' + (W - R) + '" y2="' + y.toFixed(1) + '" class="ch-grid"/>' +
+        '<text x="' + (L - 7) + '" y="' + (y + 3.5).toFixed(1) + '" text-anchor="end" class="ch-axis">' + esc(num(maxY * frac)) + '</text>';
+    }
+    for (let i = 0; i < days.length; i++) {
+      const cx = L + slotW * (i + 0.5);
+      const startX = cx - grpW / 2;
+      const dayLbl = fmtDayMedium(days[i]);
+      vendors.forEach((v, j) => {
+        const val = (v.tokens && v.tokens[i]) || 0;
+        if (!val) return;
+        const bh = Math.max(1.5, (val / maxY) * ph);
+        const bx = startX + j * (barW + gap);
+        const by = T + ph - bh;
+        const col = vendorColor(v.vendor, j);
+        const tip = v.label + '\n' + dayLbl + ': ' + num(val);
+        svg += '<rect class="ch-seg" tabindex="0" role="img" aria-label="' + esc(v.label + ', ' + dayLbl + ': ' + num(val)) + '" data-tip="' + esc(tip) +
+          '" x="' + bx.toFixed(1) + '" y="' + by.toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + bh.toFixed(1) +
+          '" rx="1.5" fill="' + col + '"/>';
+      });
+      svg += '<text x="' + cx.toFixed(1) + '" y="' + (Hh - 10) + '" text-anchor="middle" class="ch-axis">' + esc(fmtDayShort(days[i])) + '</text>';
+    }
+    svg += '</svg>';
+    const leg = '<div class="rep-legend">' + vendors.map((v, j) =>
+      '<span class="rep-leg-item"><i class="rep-leg-sw" style="background:' + vendorColor(v.vendor, j) + '"></i>' +
+      '<span class="rep-leg-name">' + esc(v.label) + '</span>' +
+      '<span class="rep-leg-val">' + esc(num(v.total)) + '</span></span>'
+    ).join('') + '</div>';
+    return '<div class="rep-chart">' + svg + '</div>' + leg;
+  }
+
+  function svgQuotaHistory(H) {
+    quotaPlotMeta = null;
+    const all = (H.quota || []).filter((q) => Array.isArray(q.points) && q.points.length);
+    // A week view reads best with the long windows; 5-hour windows reset 30+ times a week and turn into noise.
+    // They stay in the Limits panel. Fall back to every window when a tool reports only short ones.
+    const longOnly = all.filter((q) => !/:5h$/.test(String(q.key || '')));
+    const raw = longOnly.length ? longOnly : all;
+    if (!raw.length) return '<p class="rep-empty">' + esc(t('rep.emptyQuota')) + '</p>';
+    const days = H.days || localDays7();
+    const d0 = parseLocalDay(days[0]);
+    let minPt = Infinity, maxPt = -Infinity;
+    for (const q of raw) {
+      for (const pt of q.points) {
+        if (pt[0] < minPt) minPt = pt[0];
+        if (pt[0] > maxPt) maxPt = pt[0];
+      }
+    }
+    const tMax = Math.max(S.historyAt || 0, maxPt);
+    const tMin = d0 ? Math.min(d0.getTime(), minPt) : Math.min(tMax - 7 * 864e5, minPt);
+    const span = Math.max(3600e3, tMax - tMin);
+    const warnPct = S.data && typeof S.data.quota_warn_pct === 'number' ? Math.max(0, Math.min(100, S.data.quota_warn_pct)) : 10;
+    const W = 560, Hh = 220, L = 44, R = 14, T = 14, B = 30, pw = W - L - R, ph = Hh - T - B;
+    const xOf = (ts) => L + Math.max(0, Math.min(1, (ts - tMin) / span)) * pw;
+    const yOf = (pct) => T + (1 - Math.max(0, Math.min(100, pct)) / 100) * ph;
+
+    let svg = '<svg viewBox="0 0 ' + W + ' ' + Hh + '" role="img" aria-label="' + esc(t('rep.chartQuota')) + '">';
+    for (const p of [0, 50, 100]) {
+      const y = yOf(p);
+      svg += '<line x1="' + L + '" y1="' + y.toFixed(1) + '" x2="' + (W - R) + '" y2="' + y.toFixed(1) + '" class="ch-grid"/>' +
+        '<text x="' + (L - 7) + '" y="' + (y + 3.5).toFixed(1) + '" text-anchor="end" class="ch-axis">' + p + '%</text>';
+    }
+    // day ticks along bottom
+    for (let i = 0; i < days.length; i++) {
+      const dd = parseLocalDay(days[i]);
+      if (!dd) continue;
+      const x = xOf(dd.getTime() + 12 * 3600e3);
+      svg += '<text x="' + x.toFixed(1) + '" y="' + (Hh - 10) + '" text-anchor="middle" class="ch-axis">' + esc(fmtDayShort(days[i])) + '</text>';
+    }
+    // warning threshold dashed line
+    const yWarn = yOf(warnPct);
+    svg += '<line x1="' + L + '" y1="' + yWarn.toFixed(1) + '" x2="' + (W - R) + '" y2="' + yWarn.toFixed(1) + '" class="ch-warn-line"/>' +
+      '<text x="' + (W - R) + '" y="' + Math.max(T + 10, yWarn - 4).toFixed(1) + '" text-anchor="end" class="ch-warn-lbl">' + esc(t('rep.warnLine', { p: warnPct })) + '</text>';
+
+    const seriesMeta = [];
+    let paths = '', dots = '';
+    raw.forEach((q, idx) => {
+      const col = CHART_COLORS[idx % CHART_COLORS.length];
+      const dash = idx >= CHART_COLORS.length ? ' stroke-dasharray="5 3"' : '';
+      const pts = [...q.points].sort((a, b) => a[0] - b[0]);
+      seriesMeta.push({ label: q.label || q.key, color: col, points: pts });
+      let d = 'M' + xOf(pts[0][0]).toFixed(1) + ' ' + yOf(pts[0][1]).toFixed(1);
+      for (let k = 1; k < pts.length; k++) {
+        d += ' H' + xOf(pts[k][0]).toFixed(1) + ' V' + yOf(pts[k][1]).toFixed(1);
+      }
+      paths += '<path d="' + d + '" class="ch-step" stroke="' + col + '"' + dash + '/>';
+      // expose keyboard-focusable anchor points (latest + lowest point if distinct)
+      const last = pts[pts.length - 1];
+      let lowPt = pts[0];
+      for (const p of pts) if (p[1] < lowPt[1]) lowPt = p;
+      const keyPts = lowPt[0] !== last[0] ? [lowPt, last] : [last];
+      for (const p of keyPts) {
+        const tip = (q.label || q.key) + '\n' + fullTime(p[0]) + ': ' + Math.round(p[1]) + '%';
+        dots += '<circle class="ch-pt" tabindex="0" role="img" aria-label="' + esc(tip.replace(/\n/g, ', ')) + '" data-tip="' + esc(tip) +
+          '" cx="' + xOf(p[0]).toFixed(1) + '" cy="' + yOf(p[1]).toFixed(1) + '" r="3.2" fill="' + col + '"/>';
+      }
+    });
+    quotaPlotMeta = { tMin, tMax, span, L, T, pw, ph, W, Hh, series: seriesMeta };
+    svg += paths +
+      '<line id="chQuotaCursor" class="ch-cursor" x1="0" y1="' + T + '" x2="0" y2="' + (T + ph) + '" visibility="hidden"/>' +
+      '<rect class="ch-hit" data-quota-plot="1" x="' + L + '" y="' + T + '" width="' + pw + '" height="' + ph + '"/>' +
+      dots + '</svg>';
+
+    const leg = '<div class="rep-legend">' + seriesMeta.map((s) => {
+      const last = s.points[s.points.length - 1];
+      return '<span class="rep-leg-item"><i class="rep-leg-line" style="background:' + s.color + '"></i>' +
+        '<span class="rep-leg-name" title="' + esc(s.label) + '">' + esc(s.label) + '</span>' +
+        '<span class="rep-leg-val">' + Math.round(last[1]) + '%</span></span>';
+    }).join('') + '</div>';
+    return '<div class="rep-chart">' + svg + '</div>' + leg;
+  }
+
+  function renderWeeklyCharts() {
+    let h = '<div class="rep-head"><h2>' + esc(t('rep.weekly')) + '</h2></div>';
+    if (S.historyErr && !S.history) {
+      return h + '<div class="card empty-card">' + esc(t('rep.error')) + '</div>';
+    }
+    if (!S.history) {
+      return h + '<div class="card empty-card">' + esc(t('rep.loading')) + '</div>';
+    }
+    const H = S.history;
+    const card = (titleKey, body) => '<section class="rep-chart-card"><h3>' + esc(t(titleKey)) + '</h3>' + body + '</section>';
+    h += '<div class="rep-charts">' +
+      card('rep.chartWs', svgStackedByProject(H)) +
+      card('rep.chartAgents', svgTopAgents(H)) +
+      card('rep.chartVendor', svgByVendor(H)) +
+      card('rep.chartQuota', svgQuotaHistory(H)) +
+    '</div>';
+    return h;
+  }
+
+  function renderReports() {
+    const el = $('reports');
+    if (!el || S.view !== 'reports') return;
+    const html = '<div class="reports-grid">' +
+      '<div class="rep-col rep-col-daily">' + renderDailyReport() + '</div>' +
+      '<div class="rep-col rep-col-weekly">' + renderWeeklyCharts() + '</div>' +
+    '</div>';
+    if (setHTML(el, html)) fitSvgText(el);
+  }
+
+  function showChartTip(text, x, y) {
+    const tip = $('chartTip');
+    if (!tip || !text) return;
+    tip.textContent = text;
+    tip.hidden = false;
+    const pad = 12;
+    const r = tip.getBoundingClientRect();
+    let left = x + pad;
+    let top = y - r.height - pad;
+    if (left + r.width > window.innerWidth - 8) left = Math.max(8, x - r.width - pad);
+    if (top < 8) top = Math.min(window.innerHeight - r.height - 8, y + pad);
+    tip.style.left = Math.round(left) + 'px';
+    tip.style.top = Math.round(top) + 'px';
+  }
+  function hideChartTip() {
+    const tip = $('chartTip');
+    if (tip) tip.hidden = true;
+    const cur = $('chQuotaCursor');
+    if (cur) cur.setAttribute('visibility', 'hidden');
+  }
+  function updateQuotaHover(e, rectEl) {
+    if (!quotaPlotMeta) return;
+    const svg = rectEl.ownerSVGElement;
+    if (!svg) return;
+    const box = svg.getBoundingClientRect();
+    if (!box.width) return;
+    const svgX = ((e.clientX - box.left) / box.width) * quotaPlotMeta.W;
+    const frac = Math.max(0, Math.min(1, (svgX - quotaPlotMeta.L) / quotaPlotMeta.pw));
+    const ts = quotaPlotMeta.tMin + frac * quotaPlotMeta.span;
+    const cur = $('chQuotaCursor');
+    if (cur) {
+      const cx = (quotaPlotMeta.L + frac * quotaPlotMeta.pw).toFixed(1);
+      cur.setAttribute('x1', cx);
+      cur.setAttribute('x2', cx);
+      cur.setAttribute('visibility', 'visible');
+    }
+    const lines = [fullTime(ts)];
+    for (const s of quotaPlotMeta.series) {
+      let chosen = null;
+      for (let i = s.points.length - 1; i >= 0; i--) {
+        if (s.points[i][0] <= ts) { chosen = s.points[i]; break; }
+      }
+      if (!chosen && s.points.length && s.points[0][0] - ts < 3600e3) chosen = s.points[0];
+      if (chosen) lines.push(s.label + ': ' + Math.round(chosen[1]) + '%');
+    }
+    showChartTip(lines.join('\n'), e.clientX, e.clientY);
+  }
+
+  // ---------------------------------------------------------------- views (studio loaded only while shown)
   async function setView(v) {
+    if (v !== 'office' && v !== 'studio' && v !== 'reports') v = 'office';
     S.view = v;
-    $('vOffice').setAttribute('aria-pressed', v === 'office'); $('vStudio').setAttribute('aria-pressed', v === 'studio');
+    safeSet('ao.view', v);
+    $('vOffice').setAttribute('aria-pressed', String(v === 'office'));
+    $('vStudio').setAttribute('aria-pressed', String(v === 'studio'));
+    $('vReports').setAttribute('aria-pressed', String(v === 'reports'));
     document.body.classList.toggle('view-studio', v === 'studio');
+    document.body.classList.toggle('view-reports', v === 'reports');
+    $('reports').hidden = v !== 'reports';
+    hideChartTip();
+    renderQuotaBanner();
+    if (v !== 'reports') clearTimeout(reportsTimer);
     if (v === 'office') refit();
+    if (v === 'reports') {
+      renderReports();
+      loadReports();
+      refit();
+    }
     if (v === 'studio') {
       if (studio || studioLoading) return;
       studioLoading = true;
@@ -893,7 +1751,7 @@
         $('studio').innerHTML = '';
         studio = mod.mount($('studio'), {
           t, modelName, num, dur, now,
-          onOpen: (id) => { setView('office'); select(id); },
+          onOpen: (id) => { focusAgent(id); },
         });
         if (!studio) $('studio').innerHTML = '<div class="empty" style="padding:40px">' + esc(t('studio.nogl')) + '</div>';
         else if (S.data) studio.update(studioData());
@@ -910,16 +1768,62 @@
     document.querySelectorAll('[data-i18n-ph]').forEach((el) => { el.placeholder = t(el.dataset.i18nPh); });
     const label = (id, key, tipKey) => { $(id).setAttribute('aria-label', t(key)); $(id).title = t(tipKey || key); };
     label('langBtn', 'lang.label'); label('themeBtn', 'theme.label', 'theme.tip'); label('helpBtn', 'help.btn'); label('helpClose', 'studio.close');
+    $('reports').setAttribute('aria-label', t('rep.title'));
+    renderNotifyBtn();
     $('langMenu').innerHTML = window.LANGS.map((l) => '<button role="menuitemradio" aria-checked="' + (l.id === S.lang) + '" data-lang="' + l.id + '" lang="' + l.id + '">' + esc(l.name) + '</button>').join('');
     $('pauseBtn').textContent = S.paused ? t('resume') : t('pause');
     $('hours').value = String(S.hours); $('showDone').checked = S.showDone;
   }
   $('vOffice').onclick = () => setView('office');
   $('vStudio').onclick = () => setView('studio');
+  $('vReports').onclick = () => setView('reports');
+
+  $('notifyBtn').onclick = async () => {
+    const perm = notifPerm();
+    if (perm === 'denied') {
+      renderNotifyBtn();
+      showToast({ msg: t('notify.deniedTip'), tone: 'warn' });
+      return;
+    }
+    if (S.notify) {
+      S.notify = false;
+      safeSet('ao.notify', '0');
+      renderNotifyBtn();
+      return;
+    }
+    if (perm === 'default' && typeof Notification !== 'undefined' && typeof Notification.requestPermission === 'function') {
+      try {
+        const res = await Notification.requestPermission();
+        if (res === 'granted') {
+          S.notify = true;
+          safeSet('ao.notify', '1');
+        } else {
+          S.notify = false;
+          safeSet('ao.notify', '0');
+          if (res === 'denied') showToast({ msg: t('notify.deniedTip'), tone: 'warn' });
+        }
+      } catch (e) {
+        S.notify = false;
+        safeSet('ao.notify', '0');
+      }
+    } else {
+      S.notify = true;
+      safeSet('ao.notify', '1');
+    }
+    renderNotifyBtn();
+  };
+
+  $('quotaBanner').onclick = (e) => {
+    const btn = e.target.closest('[data-dismiss-quota]');
+    if (!btn) return;
+    S.dismissedQuotas[btn.dataset.dismissQuota] = Number(btn.dataset.resetsAt) || 0;
+    saveMap('ao.quotaDismiss', S.dismissedQuotas);
+    renderQuotaBanner();
+  };
 
   // theme: follows the system until the person picks one, then the choice is kept in localStorage
   const lightQuery = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null;
-  function savedTheme() { const v = localStorage.getItem('ao.theme'); return v === 'day' || v === 'night' ? v : null; }
+  function savedTheme() { const v = safeGet('ao.theme'); return v === 'day' || v === 'night' ? v : null; }
   function applyTheme() {
     const th = savedTheme() || (lightQuery && lightQuery.matches ? 'day' : 'night');
     document.documentElement.setAttribute('data-theme', th);
@@ -929,7 +1833,7 @@
     const onScheme = () => { if (!savedTheme()) applyTheme(); };
     if (lightQuery.addEventListener) lightQuery.addEventListener('change', onScheme); else if (lightQuery.addListener) lightQuery.addListener(onScheme);
   }
-  $('themeBtn').onclick = () => { localStorage.setItem('ao.theme', document.documentElement.getAttribute('data-theme') === 'day' ? 'night' : 'day'); applyTheme(); };
+  $('themeBtn').onclick = () => { safeSet('ao.theme', document.documentElement.getAttribute('data-theme') === 'day' ? 'night' : 'day'); applyTheme(); };
 
   // "How it works": a modal <dialog>. showModal() makes the page behind it inert and Esc closes it natively;
   // the keydown handler keeps Tab inside the dialog and covers browsers without showModal().
@@ -960,14 +1864,18 @@
     if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
     else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
   });
-  $('pauseBtn').onclick = () => { S.paused = !S.paused; $('pauseBtn').setAttribute('aria-pressed', S.paused); applyStatic(); renderLive(); if (!S.paused) { poll(); loadTrace(); } };
+  $('pauseBtn').onclick = () => {
+    S.paused = !S.paused; $('pauseBtn').setAttribute('aria-pressed', S.paused); applyStatic(); renderLive();
+    if (!S.paused) { poll(); loadTrace(); if (S.view === 'reports') loadReports(); }
+  };
   const langMenu = (open) => { $('langMenu').hidden = !open; $('langBtn').setAttribute('aria-expanded', open); if (open) { const c = $('langMenu').querySelector('[aria-checked="true"]'); if (c) c.focus(); } };
   $('langBtn').onclick = (e) => { e.stopPropagation(); langMenu($('langMenu').hidden); };
   $('langMenu').onclick = (e) => {
     const b = e.target.closest('[data-lang]'); if (!b) return;
-    S.lang = b.dataset.lang; localStorage.setItem('ao.lang', S.lang); langMenu(false); applyStatic();
-    for (const id of ['kpis', 'rooms', 'side', 'toolChips', 'topo']) if ($(id)) $(id)._html = null;
+    S.lang = b.dataset.lang; safeSet('ao.lang', S.lang); langMenu(false); applyStatic();
+    for (const id of ['kpis', 'rooms', 'side', 'toolChips', 'topo', 'quotaBanner', 'reports']) if ($(id)) $(id)._html = null;
     if (S.data) render();
+    else if (S.view === 'reports') renderReports();
     if (studio) studio.relabel();
     $('langBtn').focus();
   };
@@ -977,13 +1885,15 @@
     else if (e.key === 'Escape') { e.stopPropagation(); langMenu(false); $('langBtn').focus(); }
   };
   document.addEventListener('click', (e) => { if (!$('langMenu').hidden && !e.target.closest('.lang')) langMenu(false); });
-  $('hours').onchange = (e) => { S.hours = +e.target.value; localStorage.setItem('ao.hours', S.hours); renderRooms(); };
-  $('showDone').onchange = (e) => { S.showDone = e.target.checked; S.closedQuiet.clear(); localStorage.setItem('ao.done', S.showDone ? '1' : '0'); renderRooms(); };
+  $('hours').onchange = (e) => { S.hours = +e.target.value; safeSet('ao.hours', S.hours); renderRooms(); };
+  $('showDone').onchange = (e) => { S.showDone = e.target.checked; S.closedQuiet.clear(); safeSet('ao.done', S.showDone ? '1' : '0'); renderRooms(); };
   $('q').oninput = (e) => { S.q = e.target.value.trim().toLowerCase(); renderRooms(); };
   $('toolChips').onclick = (e) => { const b = e.target.closest('[data-tool]'); if (!b) return; S.tool = b.dataset.tool; renderChips(); renderRooms(); };
   $('rooms').onclick = (e) => {
     if (e.target.closest('[data-help]')) { openHelp(); return; }
     if (e.target.closest('[data-clear]')) { S.q = ''; $('q').value = ''; S.tool = 'all'; renderChips(); renderRooms(); return; }
+    const op = e.target.closest('[data-open-id]');
+    if (op) { e.stopPropagation(); openAgentPath(op.dataset.openId, op.dataset.openWhat); return; }
     const dis = e.target.closest('[data-dismiss]');
     if (dis) { dismissSession(dis.dataset.dismiss); return; }
     const more = e.target.closest('[data-more]');
@@ -994,7 +1904,7 @@
     if (rh) { toggleRoom(rh.dataset.toggleRoom, rh.dataset.roomKind); return; }
     const a = e.target.closest('.agent'); if (a) toggleRow(a.dataset.id);
   };
-  $('topoBtn').onclick = () => { S.topo = !S.topo; localStorage.setItem('ao.topo', S.topo ? '1' : '0'); renderTopo(); };
+  $('topoBtn').onclick = () => { S.topo = !S.topo; safeSet('ao.topo', S.topo ? '1' : '0'); renderTopo(); };
   $('topo').onclick = (e) => { const n = e.target.closest('.node'); if (n) select(S.sel === n.dataset.id ? null : n.dataset.id); };
   $('topo').onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { const n = e.target.closest('.node'); if (n) { e.preventDefault(); select(n.dataset.id); } } };
   let topoW = 0;
@@ -1022,17 +1932,68 @@
   }
   $('side').onclick = (e) => {
     if (e.target.closest('#back')) { select(null); return; }
+    const op = e.target.closest('[data-open-id]');
+    if (op) { e.stopPropagation(); openAgentPath(op.dataset.openId, op.dataset.openWhat); return; }
     const dis = e.target.closest('[data-dismiss]');
     if (dis) { dismissSession(dis.dataset.dismiss); return; }
     const tab = e.target.closest('[data-tab]');
     if (tab) { S.tab = tab.dataset.tab; renderSide(); }
   };
+
+  $('reports').onclick = (e) => {
+    const step = e.target.closest('[data-day-step]');
+    if (step) { stepReportDay(+step.dataset.dayStep); return; }
+    if (e.target.closest('#repCopyMd')) { copyReportMarkdown(); return; }
+    if (e.target.closest('#repDlMd')) { downloadReportMarkdown(); return; }
+    const ws = e.target.closest('[data-rep-ws]');
+    if (ws) { toggleSet(S.reportClosedWs, ws.dataset.repWs); renderReports(); return; }
+    const ag = e.target.closest('[data-rep-agent]');
+    if (ag) { focusAgent(ag.dataset.repAgent); return; }
+  };
+  $('reports').onkeydown = (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      const ag = e.target.closest('g[data-rep-agent]');
+      if (ag) { e.preventDefault(); focusAgent(ag.dataset.repAgent); }
+    }
+  };
+  $('reports').addEventListener('mousemove', (e) => {
+    const qPlot = e.target.closest('[data-quota-plot]');
+    if (qPlot) { updateQuotaHover(e, qPlot); return; }
+    const tEl = e.target.closest('[data-tip]');
+    if (tEl) { showChartTip(tEl.dataset.tip, e.clientX, e.clientY); return; }
+    hideChartTip();
+  });
+  $('reports').addEventListener('mouseleave', hideChartTip);
+  $('reports').addEventListener('scroll', hideChartTip);
+  $('reports').addEventListener('focusin', (e) => {
+    const tEl = e.target.closest('[data-tip]');
+    if (!tEl) return;
+    const r = tEl.getBoundingClientRect();
+    showChartTip(tEl.dataset.tip, r.left + r.width / 2, r.top);
+  });
+  $('reports').addEventListener('focusout', (e) => {
+    if (e.target.closest('[data-tip]')) hideChartTip();
+  });
+
   document.addEventListener('keydown', (e) => {
     if (help.open) return;
     if (e.target.matches && e.target.matches('input, select, textarea')) { if (e.key === 'Escape') e.target.blur(); return; }
-    if (e.key === '/') { e.preventDefault(); $('q').focus(); }
-    else if (e.key === 'Escape') { if (S.view === 'studio' && studio && studio.onEscape) studio.onEscape(); else select(null); }
-    else if (e.key === 'v' || e.key === 'V') setView(S.view === 'office' ? 'studio' : 'office');
+    if (e.key === '/' && S.view === 'office') { e.preventDefault(); $('q').focus(); }
+    else if (e.key === 'Escape') {
+      hideChartTip();
+      if (S.view === 'studio' && studio && studio.onEscape) studio.onEscape();
+      else if (S.view === 'office') select(null);
+    }
+    else if (e.key === 'v' || e.key === 'V') {
+      const order = ['office', 'studio', 'reports'];
+      setView(order[(order.indexOf(S.view) + 1) % order.length]);
+    }
+    else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && S.view === 'reports' && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      const rtl = document.documentElement.dir === 'rtl';
+      const step = e.key === 'ArrowLeft' ? (rtl ? 1 : -1) : (rtl ? -1 : 1);
+      stepReportDay(step);
+    }
     else if ((e.key === 'j' || e.key === 'k') && S.view === 'office') {
       const rows = [...document.querySelectorAll('.agent')]; if (!rows.length) return;
       const i = rows.findIndex((r) => r.dataset.id === S.sel);
@@ -1043,5 +2004,6 @@
 
   applyTheme();
   applyStatic();
+  setView(S.view);
   poll();
 })();

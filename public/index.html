@@ -37,10 +37,14 @@
     <div class="seg" role="group" aria-label="View">
       <button id="vOffice" aria-pressed="true" data-i18n="view.office">Office</button>
       <button id="vStudio" aria-pressed="false" data-i18n="view.studio">Studio</button>
+      <button id="vReports" aria-pressed="false" data-i18n="view.reports">Reports</button>
     </div>
     <button class="btn" id="pauseBtn" aria-pressed="false" data-i18n="pause">Pause</button>
     <button class="btn icon" id="helpBtn" aria-haspopup="dialog" aria-controls="help">
       <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 0 1 4.9.8c0 1.7-2.5 2.2-2.5 3.9"/><circle cx="12" cy="17.2" r=".4" fill="currentColor"/></svg>
+    </button>
+    <button class="btn icon" id="notifyBtn" aria-pressed="false">
+      <svg class="ic-bell" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 8.5-3 8.5h18s-3-1.5-3-8.5"/><path d="M13.73 20a2 2 0 0 1-3.46 0"/><path class="ic-slash" d="M4 4l16 16"/></svg>
     </button>
     <button class="btn icon" id="themeBtn" aria-pressed="false">
       <svg class="ic-moon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M19.5 14.6A8 8 0 0 1 9.4 4.5a8 8 0 1 0 10.1 10.1z"/></svg>
@@ -54,6 +58,7 @@
     </div>
   </div>
 </header>
+<div id="quotaBanner" class="quota-banner" role="status" aria-live="polite" hidden></div>
 
 <div class="main">
   <section class="col col-left" aria-labelledby="roomsTitle">
@@ -79,6 +84,9 @@
   <aside class="col col-right" id="side" aria-label="Usage and details"></aside>
 </div>
 <div id="studio" aria-label="Studio, a 3D view of the office"></div>
+<main id="reports" class="reports" aria-label="Reports" hidden></main>
+<div id="toasts" class="toasts" aria-live="polite" aria-atomic="false"></div>
+<div id="chartTip" class="chart-tip" role="tooltip" hidden></div>
 
 <dialog class="help" id="help" aria-labelledby="helpTitle">
   <div class="help-head">
@@ -114,6 +122,10 @@
     <section>
       <h3 data-i18n="help.views.h"></h3>
       <p data-i18n="help.views.p"></p>
+    </section>
+    <section>
+      <h3 data-i18n="help.more.h"></h3>
+      <p data-i18n="help.more.p"></p>
     </section>
     <section>
       <h3 data-i18n="help.privacy.h"></h3>

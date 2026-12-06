@@ -1040,10 +1040,12 @@ class DemoProvider {
         const durMs = Math.round(tpl.durMin * scale) * MIN;
         const endedAt = Math.min(origin - 2 * HOUR, startedAt + durMs);
         if (endedAt <= startedAt) continue;
+        // past days stand for a whole team's day, so they sit in the same range as today in the weekly charts
+        const boost = scale * (isWeekend ? 1.6 : 3.8);
         const tok = {
-          in: Math.round(tpl.tok.in * scale),
-          cache: Math.round(tpl.tok.cache * scale),
-          out: Math.round(tpl.tok.out * scale),
+          in: Math.round(tpl.tok.in * boost),
+          cache: Math.round(tpl.tok.cache * boost),
+          out: Math.round(tpl.tok.out * boost),
         };
         out.push({
           id,
