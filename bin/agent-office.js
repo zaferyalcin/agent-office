@@ -1,8 +1,13 @@
 #!/usr/bin/env node
 'use strict';
-// agent-office [--port N] [--host H] [--config FILE] [--open] [--once] [--demo]
+// agent-office [--port N] [--host H] [--config FILE] [--open] [--no-open] [--once] [--demo] [--version]
 const argv = process.argv.slice(2);
 const opt = (f) => { const i = argv.indexOf(f); return i >= 0 ? argv[i + 1] : undefined; };
+
+if (argv.includes('--version') || argv.includes('-v')) {
+  console.log(require('../package.json').version);
+  process.exit(0);
+}
 
 if (argv.includes('--help') || argv.includes('-h')) {
   console.log(`Agent Office: a local dashboard for the coding agents running on this computer.
@@ -11,9 +16,12 @@ Usage: agent-office [options]
   --port N        port to listen on (default 4777, or AO_PORT)
   --host H        address to bind (default 127.0.0.1)
   --config FILE   config file (default: ./agent-office.config.json, then ~/.config/agent-office/config.json)
-  --open          open the dashboard in the browser
+  --open          open the dashboard in the browser (default when started via npx)
+  --no-open       do not open the browser automatically
   --once          print what was found and exit
-  --demo          run with generated fictional data (or AO_DEMO=1)`);
+  --demo          run with generated fictional data (or AO_DEMO=1)
+  -v, --version   print the version and exit
+  -h, --help      show this help`);
   process.exit(0);
 }
 
@@ -45,8 +53,11 @@ if (argv.includes('--once')) {
   process.exit(0);
 }
 
+const fromNpx = process.env.npm_command === 'exec';
+const shouldOpen = !argv.includes('--no-open') && (argv.includes('--open') || fromNpx);
+
 try {
-  require('../src/server').serve({ port: opt('--port'), host: opt('--host'), config: configArg, open: argv.includes('--open'), demo: demoFlag });
+  require('../src/server').serve({ port: opt('--port'), host: opt('--host'), config: configArg, open: shouldOpen, demo: demoFlag });
 } catch (e) {
   console.error('Error: ' + ((e && e.message) || e));
   process.exit(1);

@@ -1,13 +1,15 @@
 'use strict';
-// Local, read-only HTTP server. Binds to 127.0.0.1 by default and answers GET only.
+// Local HTTP server. Binds to 127.0.0.1 by default; read-only except for the guarded POST /api/open.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const http = require('http');
 const { Collector } = require('./collector');
+const { openPath } = require('./open');
 const { tryJSON, readText, statOrNull } = require('./util');
 
 const PUBLIC = path.resolve(__dirname, '..', 'public');
+const MAX_OPEN_BODY = 4096;
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon',
@@ -74,11 +76,43 @@ function serve(opts) {
   const srv = http.createServer((req, res) => {
     // DNS-rebinding guard: only answer requests addressed to this host
     if (host === '127.0.0.1' && !okHosts.has(String(req.headers.host || ''))) return send(res, 403, '{"error":"bad host"}');
-    if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, '{"error":"read-only"}');
     let u;
     try { u = new URL(req.url, 'http://x'); } catch (e) { return send(res, 400, '{"error":"bad url"}'); }
+    if (req.method === 'POST' && u.pathname === '/api/open') {
+      if (cfg.allow_open === false) return send(res, 403, '{"error":"disabled"}');
+      if (String(req.headers['x-agent-office'] || '').trim() !== '1') return send(res, 403, '{"error":"missing header"}');
+      const ct = String(req.headers['content-type'] || '').toLowerCase().split(';')[0].trim();
+      if (ct !== 'application/json') return send(res, 415, '{"error":"json required"}');
+      readJsonBody(req, MAX_OPEN_BODY, (err, body) => {
+        if (err) return send(res, err.code, JSON.stringify({ error: err.msg }));
+        try {
+          const id = typeof body.id === 'string' ? body.id : '';
+          const what = body.what;
+          if (!id || (what !== 'folder' && what !== 'terminal')) return send(res, 400, '{"error":"bad request"}');
+          if (!col.cache) col.collect();
+          const dir = col.sessionDir(id);
+          if (dir === null) return send(res, 404, '{"error":"unknown session"}');
+          if (!dir) return send(res, 404, '{"error":"folder not found"}');
+          if (col.demo) return send(res, 200, JSON.stringify({ ok: true, demo: true, path: dir }));
+          const st = statOrNull(dir);
+          if (!st || !st.isDirectory()) return send(res, 404, '{"error":"folder not found"}');
+          openPath(dir, what, { spawn: opts.spawn, platform: opts.platform });
+          return send(res, 200, JSON.stringify({ ok: true, path: dir }));
+        } catch (e) {
+          console.error(e);
+          return send(res, 500, JSON.stringify({ error: String((e && e.message) || e) }));
+        }
+      });
+      return;
+    }
+    if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, '{"error":"read-only"}');
     try {
       if (u.pathname === '/api/state') return send(res, 200, JSON.stringify(col.collect()));
+      if (u.pathname === '/api/history') return send(res, 200, JSON.stringify(col.history()));
+      if (u.pathname === '/api/report') {
+        const r = col.report(u.searchParams.get('day'));
+        return r ? send(res, 200, JSON.stringify(r)) : send(res, 400, '{"error":"invalid day"}');
+      }
       const m = /^\/api\/trace\/(.+)$/.exec(u.pathname);
       if (m) {
         const id = decodeURIComponent(m[1]);
@@ -117,6 +151,37 @@ function serve(opts) {
     if (opts.open) openBrowser('http://' + host + ':' + port + '/');
   });
   return { srv, col };
+}
+
+function readJsonBody(req, maxBytes, cb) {
+  const chunks = [];
+  let total = 0, tooBig = false, done = false;
+  const finish = (err, data) => { if (done) return; done = true; cb(err, data); };
+  req.on('data', (chunk) => {
+    if (done) return;
+    total += chunk.length;
+    if (total > maxBytes) {
+      tooBig = true;
+      chunks.length = 0;
+      if (total > maxBytes * 16) {
+        finish({ code: 413, msg: 'body too large' });
+        req.destroy();
+      }
+      return;
+    }
+    chunks.push(chunk);
+  });
+  req.on('end', () => {
+    if (done) return;
+    if (tooBig) return finish({ code: 413, msg: 'body too large' });
+    const text = Buffer.concat(chunks).toString('utf8');
+    const parsed = tryJSON(text);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return finish({ code: 400, msg: 'invalid json' });
+    }
+    finish(null, parsed);
+  });
+  req.on('error', () => finish({ code: 400, msg: 'read error' }));
 }
 
 function openBrowser(url) {

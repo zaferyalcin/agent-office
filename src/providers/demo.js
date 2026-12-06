@@ -2,6 +2,7 @@
 // Demo provider: generates a live, deterministic fictional engineering afternoon at "Ledgerline Bank".
 // Pure in-memory computation from `now` — never touches the filesystem, home folder, network or external commands.
 const { SEC, MIN, HOUR, DAY, cut, Samples } = require('../util');
+const { quotaWindowKey, quotaWindowLabel } = require('../history');
 
 const ROOT = '/work/ledgerline';
 const TOOL_META = [
@@ -722,43 +723,126 @@ function staticBlueprints() {
       ],
       result: 'Configured automated 30-day mTLS CA rotation in cert-manager.',
     },
-
-    // ================================================================ Earlier this week (fills weekly usage totals)
-    {
-      id: 'cc:week-hist-1', provider: 'claude-code', tool: 'Claude Code', kind: 'session', parent: null,
-      name: 'Claude Code', role: '', ws: WORKSPACES.payments, branch: 'feat/instant-sepa', client: 'cli',
-      person: PEOPLE.maya, model: 'claude-opus-5-5', mode: 'done', stepSec: 5, ageMin: 48 * 60 + 95, endedMin: 48 * 60,
-      tok: { in: 1900, cache: 16200, out: 820 },
-      label: 'SEPA Instant settlement rail',
-      task: 'Implement SEPA Instant 10-second timeout circuit breaker and fallback queue',
-      files: [{ path: 'src/settlement/sepa-instant.ts', op: 'created' }],
-      actions: [{ tool: 'Bash', arg: 'npm test -- sepa-instant', res: '52 passed, 0 failed.' }],
-      result: 'Delivered SEPA Instant circuit breaker with automatic fallback routing.',
-    },
-    {
-      id: 'cx:week-hist-2', provider: 'codex', tool: 'Codex', kind: 'session', parent: null,
-      name: 'Codex', role: '', ws: WORKSPACES.ledger, branch: 'feat/reconciliation-cli', client: 'cli',
-      person: PEOPLE.ken, model: 'gpt-5.5-codex', mode: 'done', stepSec: 5, ageMin: 72 * 60 + 80, endedMin: 72 * 60,
-      tok: { in: 1650, cache: 13100, out: 710 },
-      label: 'Daily reconciliation CLI',
-      task: 'Build Go CLI to reconcile clearinghouse settlement files against core-ledger',
-      files: [{ path: 'cmd/reconcile/main.go', op: 'created' }],
-      actions: [{ tool: 'shell', arg: 'go test ./cmd/reconcile/...', res: 'ok ledgerline/core-ledger/cmd/reconcile 1.1s.' }],
-      result: 'Shipped daily clearinghouse reconciliation CLI with mismatch CSV export.',
-    },
-    {
-      id: 'ag:week-hist-3', provider: 'antigravity', tool: 'Antigravity', kind: 'session', parent: null,
-      name: 'Antigravity', role: '', ws: WORKSPACES.mobile, branch: 'feat/virtual-cards', client: 'cli',
-      person: PEOPLE.daniel, model: 'gemini-4-pro', mode: 'done', stepSec: 5, ageMin: 49 * 60 + 90, endedMin: 49 * 60,
-      tok: { in: 1740, cache: 14200, out: 740 },
-      label: 'Single-use virtual cards',
-      task: 'Add single-use virtual card issuance and Apple Wallet provisioning flow',
-      files: [{ path: 'src/screens/VirtualCard.tsx', op: 'created' }],
-      actions: [{ tool: 'run_command', arg: 'npm test -- VirtualCard', res: '31 passed, 0 failed.' }],
-      result: 'Completed single-use virtual card creation and Wallet pass provisioning.',
-    },
   ];
 }
+
+// Templates for the 6 preceding local calendar days so weekly charts and daily reports
+// show busy weekdays across all projects/vendors and quiet weekend days.
+const WEEKDAY_TEMPLATES = [
+  {
+    slug: 'sepa-instant', provider: 'claude-code', tool: 'Claude Code', ws: WORKSPACES.payments,
+    branch: 'feat/instant-sepa', person: PEOPLE.maya, model: 'claude-opus-5-5',
+    startH: 9, startM: 25, durMin: 95, tok: { in: 1900, cache: 16200, out: 820 },
+    label: 'SEPA Instant settlement rail',
+    task: 'Implement SEPA Instant 10-second timeout circuit breaker and fallback queue',
+    files: [{ path: 'src/settlement/sepa-instant.ts', op: 'created' }],
+    actions: [{ tool: 'Bash', arg: 'npm test -- sepa-instant', res: '52 passed, 0 failed.' }],
+    result: 'Delivered SEPA Instant circuit breaker with automatic fallback routing.',
+    sub: {
+      name: 'sepa-tests', role: 'integration tests', model: 'claude-sonnet-5-5',
+      durMin: 42, tok: { in: 880, cache: 6900, out: 360 },
+      task: 'Add SEPA Instant timeout and replay integration tests',
+      files: [{ path: 'tests/settlement/sepa-instant.test.ts', op: 'created' }],
+      actions: [{ tool: 'Bash', arg: 'npm test -- sepa-instant', res: '52 passed, 0 failed.' }],
+      result: 'Verified SEPA Instant fallback routing across 52 integration cases.',
+    },
+  },
+  {
+    slug: 'reconcile-cli', provider: 'codex', tool: 'Codex', ws: WORKSPACES.ledger,
+    branch: 'feat/reconciliation-cli', person: PEOPLE.ken, model: 'gpt-5.5-codex',
+    startH: 10, startM: 40, durMin: 82, tok: { in: 1650, cache: 13100, out: 710 },
+    label: 'Daily reconciliation CLI',
+    task: 'Build Go CLI to reconcile clearinghouse settlement files against core-ledger',
+    files: [{ path: 'cmd/reconcile/main.go', op: 'created' }],
+    actions: [{ tool: 'shell', arg: 'go test ./cmd/reconcile/...', res: 'ok ledgerline/core-ledger/cmd/reconcile 1.1s.' }],
+    result: 'Shipped daily clearinghouse reconciliation CLI with mismatch CSV export.',
+  },
+  {
+    slug: 'virtual-cards', provider: 'antigravity', tool: 'Antigravity', ws: WORKSPACES.mobile,
+    branch: 'feat/virtual-cards', person: PEOPLE.daniel, model: 'gemini-4-pro',
+    startH: 13, startM: 15, durMin: 88, tok: { in: 1740, cache: 14200, out: 740 },
+    label: 'Single-use virtual cards',
+    task: 'Add single-use virtual card issuance and Apple Wallet provisioning flow',
+    files: [{ path: 'src/screens/VirtualCard.tsx', op: 'created' }],
+    actions: [{ tool: 'run_command', arg: 'npm test -- VirtualCard', res: '31 passed, 0 failed.' }],
+    result: 'Completed single-use virtual card creation and Wallet pass provisioning.',
+  },
+  {
+    slug: 'pd-drift', provider: 'claude-code', tool: 'Claude Code', ws: WORKSPACES.risk,
+    branch: 'feat/psi-monitoring', person: PEOPLE.sofia, model: 'claude-sonnet-5-5',
+    startH: 15, startM: 5, durMin: 74, tok: { in: 1420, cache: 11400, out: 580 },
+    label: 'PSI drift alert job',
+    task: 'Compute weekly population stability index drift across SMB lending cohorts',
+    files: [{ path: 'pipelines/psi_weekly.py', op: 'created' }],
+    actions: [{ tool: 'Bash', arg: 'pytest tests/test_psi_weekly.py', res: '24 passed in 2.2s.' }],
+    result: 'Added automated PSI drift monitor with Slack threshold alerts.',
+  },
+  {
+    slug: 'kms-rotation', provider: 'gemini-cli', tool: 'Gemini CLI', ws: WORKSPACES.infra,
+    branch: 'sec/kms-key-policy', person: PEOPLE.aylin, model: 'gemini-4-flash',
+    startH: 16, startM: 20, durMin: 58, tok: { in: 1080, cache: 7800, out: 460 },
+    label: 'KMS envelope key rotation',
+    task: 'Audit Terraform KMS key policies and enable annual automatic key rotation',
+    files: [{ path: 'terraform/eu-west/kms.tf', op: 'edited' }],
+    actions: [{ tool: 'run_command', arg: 'terraform validate terraform/eu-west', res: 'Success! Configuration is valid.' }],
+    result: 'Enabled annual KMS key rotation and locked down decrypt principals.',
+  },
+  {
+    slug: 'wire-limits', provider: 'codex', tool: 'Codex', ws: WORKSPACES.payments,
+    branch: 'feat/swift-wire-caps', person: PEOPLE.aylin, model: 'gpt-5.5-codex',
+    startH: 11, startM: 10, durMin: 78, tok: { in: 1480, cache: 10900, out: 620 },
+    label: 'SWIFT wire corridor caps',
+    task: 'Enforce per-corridor daily wire transfer caps and compliance hold hooks',
+    files: [{ path: 'src/wires/corridor-caps.ts', op: 'created' }],
+    actions: [{ tool: 'shell', arg: 'npm test -- corridor-caps', res: '36 passed, 0 failed.' }],
+    result: 'Implemented corridor wire caps with automatic compliance queue escalation.',
+  },
+  {
+    slug: 'ledger-snap', provider: 'claude-code', tool: 'Claude Code', ws: WORKSPACES.ledger,
+    branch: 'perf/snapshot-compaction', person: PEOPLE.ken, model: 'claude-opus-5-5',
+    startH: 14, startM: 10, durMin: 86, tok: { in: 1720, cache: 13800, out: 690 },
+    label: 'WAL snapshot compaction',
+    task: 'Compact hourly account balance snapshots to cut cold-start replay by 70%',
+    files: [{ path: 'internal/wal/compact.go', op: 'edited' }],
+    actions: [{ tool: 'Bash', arg: 'go test -race ./internal/wal/...', res: 'ok ledgerline/core-ledger/internal/wal 2.4s.' }],
+    result: 'Cut ledger cold-start replay time by 73% with verified snapshot compaction.',
+  },
+  {
+    slug: 'fraud-features', provider: 'antigravity', tool: 'Antigravity', ws: WORKSPACES.risk,
+    branch: 'feat/device-graph', person: PEOPLE.sofia, model: 'gemini-4-neon-high',
+    startH: 10, startM: 5, durMin: 70, tok: { in: 1360, cache: 9900, out: 570 },
+    label: 'Device fingerprint graph',
+    task: 'Extract shared-device velocity features for account-takeover scoring model',
+    files: [{ path: 'features/device_graph.py', op: 'created' }],
+    actions: [{ tool: 'run_command', arg: 'pytest tests/test_device_graph.py', res: '19 passed in 1.5s.' }],
+    result: 'Added shared-device velocity features with zero PII stored in feature store.',
+  },
+];
+
+const WEEKEND_TEMPLATES = [
+  {
+    slug: 'oncall-runbook', provider: 'claude-code', tool: 'Claude Code', ws: WORKSPACES.infra,
+    branch: 'docs/weekend-oncall', person: PEOPLE.aylin, model: 'claude-haiku-5-5',
+    startH: 11, startM: 20, durMin: 28, tok: { in: 540, cache: 3800, out: 220 },
+    label: 'On-call runbook check',
+    task: 'Verify weekend pager escalation runbooks and staging alert silence windows',
+    files: [{ path: 'docs/runbooks/oncall-escalation.md', op: 'edited' }],
+    actions: [{ tool: 'Edit', arg: 'docs/runbooks/oncall-escalation.md', res: 'Updated EU holiday escalation schedule.' }],
+    result: 'Updated weekend on-call runbook and verified PagerDuty routing table.',
+  },
+  {
+    slug: 'mobile-lint', provider: 'gemini-cli', tool: 'Gemini CLI', ws: WORKSPACES.mobile,
+    branch: 'chore/deps-audit', person: PEOPLE.daniel, model: 'gemini-4-flash',
+    startH: 15, startM: 10, durMin: 24, tok: { in: 480, cache: 3200, out: 190 },
+    label: 'Dependency advisory check',
+    task: 'Review weekly npm audit report and pin patched transitive packages',
+    files: [{ path: 'package-lock.json', op: 'edited' }],
+    actions: [{ tool: 'run_command', arg: 'npm audit --omit=dev', res: 'found 0 vulnerabilities.' }],
+    result: 'Cleared 2 low-severity transitive advisories with zero breaking changes.',
+  },
+];
+
+const PREFIX_BY_PROV = { 'claude-code': 'cc:', antigravity: 'ag:', codex: 'cx:', 'gemini-cli': 'gc:' };
 
 class DemoProvider {
   constructor(cfg) {
@@ -937,11 +1021,94 @@ class DemoProvider {
     return { session, spec, effMode, started, last, stepMs, seed };
   }
 
+  buildWeekHistorySpecs(origin) {
+    const out = [];
+    const base = new Date(origin);
+    const y = base.getFullYear(), m = base.getMonth(), date = base.getDate();
+    for (let d = 1; d <= 6; d++) {
+      const dayDate = new Date(y, m, date - d);
+      const dow = dayDate.getDay();
+      const isWeekend = dow === 0 || dow === 6;
+      const count = isWeekend ? 1 : 4;
+      const pool = isWeekend ? WEEKEND_TEMPLATES : WEEKDAY_TEMPLATES;
+      const scale = isWeekend ? 0.65 : (0.82 + ((d * 17) % 5) * 0.11);
+      for (let k = 0; k < count; k++) {
+        const tpl = pool[(d * 3 + k) % pool.length];
+        const prefix = PREFIX_BY_PROV[tpl.provider] || 'cc:';
+        const id = prefix + 'week-d' + d + '-' + k + '-' + tpl.slug;
+        const startedAt = new Date(y, m, date - d, tpl.startH, tpl.startM, 0).getTime();
+        const durMs = Math.round(tpl.durMin * scale) * MIN;
+        const endedAt = Math.min(origin - 2 * HOUR, startedAt + durMs);
+        if (endedAt <= startedAt) continue;
+        const tok = {
+          in: Math.round(tpl.tok.in * scale),
+          cache: Math.round(tpl.tok.cache * scale),
+          out: Math.round(tpl.tok.out * scale),
+        };
+        out.push({
+          id,
+          provider: tpl.provider,
+          tool: tpl.tool,
+          kind: 'session',
+          parent: null,
+          name: tpl.tool,
+          role: '',
+          ws: tpl.ws,
+          branch: tpl.branch,
+          client: 'cli',
+          person: tpl.person,
+          model: tpl.model,
+          mode: 'done',
+          stepSec: 5,
+          startedAt,
+          endedAt,
+          tok,
+          label: tpl.label,
+          task: tpl.task,
+          files: tpl.files,
+          actions: tpl.actions,
+          result: tpl.result,
+        });
+        if (tpl.sub && !isWeekend) {
+          const subStart = startedAt + 12 * MIN;
+          const subEnd = Math.min(endedAt, subStart + tpl.sub.durMin * MIN);
+          if (subEnd > subStart) {
+            out.push({
+              id: id + '/sub-' + tpl.sub.name,
+              provider: tpl.provider,
+              tool: tpl.tool,
+              kind: 'subagent',
+              parent: id,
+              name: tpl.sub.name,
+              role: tpl.sub.role,
+              ws: tpl.ws,
+              branch: tpl.branch,
+              client: 'cli',
+              person: tpl.person,
+              model: tpl.sub.model,
+              mode: 'done',
+              stepSec: 5,
+              startedAt: subStart,
+              endedAt: subEnd,
+              tok: tpl.sub.tok,
+              label: tpl.sub.name,
+              task: tpl.sub.task,
+              files: tpl.sub.files,
+              actions: tpl.sub.actions,
+              result: tpl.sub.result,
+            });
+          }
+        }
+      }
+    }
+    return out;
+  }
+
   scan(now, windowMs) {
     const origin = this.ensureOrigin(now);
     this.lastNow = now;
     const from = now - (windowMs || 8 * DAY);
-    const allSpecs = [...this.blueprints, ...this.buildRotatingWaveSpecs(now, origin)];
+    const allSpecs = [...this.blueprints, ...this.buildWeekHistorySpecs(origin), ...this.buildRotatingWaveSpecs(now, origin)];
     const out = [];
     this.byId = new Map();
     for (const spec of allSpecs) {
@@ -962,10 +1129,10 @@ class DemoProvider {
       const winStart = resetAt - windowMs;
       const inWinH = Math.max(0, now - Math.max(origin, winStart)) / HOUR;
       const raw = base - inWinH * perHour;
-      return Math.max(4, Math.min(98, Math.round(raw * 100) / 100));
+      return Math.max(2, Math.min(98, Math.round(raw * 100) / 100));
     };
 
-    const cc5h = nextReset(origin + 3 * HOUR + 42 * MIN, 5 * HOUR, now);
+    const cc5h = nextReset(origin + 1 * HOUR + 20 * MIN, 5 * HOUR, now);
     const ccWk = nextReset(origin + 3 * DAY + 7 * HOUR + 15 * MIN, 7 * DAY, now);
     const cx5h = nextReset(origin + 2 * HOUR + 18 * MIN, 5 * HOUR, now);
     const cxWk = nextReset(origin + 4 * DAY + 11 * HOUR + 30 * MIN, 7 * DAY, now);
@@ -982,7 +1149,7 @@ class DemoProvider {
         label: 'Claude subscription',
         vendors: ['anthropic'],
         windows: [
-          { window: '5h', label: null, left_pct: drain(64, 14.4, cc5h, 5 * HOUR), resets_at: cc5h },
+          { window: '5h', label: null, left_pct: drain(7.8, 3.6, cc5h, 5 * HOUR), resets_at: cc5h },
           { window: 'week', label: null, left_pct: wkDrain(71, 1.8), resets_at: ccWk },
         ],
         checked: now,
@@ -1013,6 +1180,68 @@ class DemoProvider {
         ],
       },
     ];
+  }
+
+  // Deterministic 7-day quota history for demo mode: 5h windows sawtooth on reset, weekly windows decay slowly.
+  quotaHistory(now) {
+    const cards = this.quotas(now);
+    const step = 30 * MIN;
+    const from = now - 7 * DAY;
+    const firstTs = Math.ceil(from / step) * step;
+    const out = [];
+
+    for (const q of cards) {
+      const seenInCard = new Set();
+      for (const w of q.windows || []) {
+        if (w.left_pct == null) continue;
+        const key = quotaWindowKey(q, w, seenInCard);
+        seenInCard.add(key);
+        const label = quotaWindowLabel(q, w);
+        const seed = hashId(key);
+        const points = [];
+        const is5h = w.window === '5h';
+        const winMs = is5h ? 5 * HOUR : 7 * DAY;
+        const resetAt = w.resets_at || (now + winMs);
+        const curStart = resetAt - winMs;
+        const curSpan = Math.max(1, now - curStart);
+
+        for (let t = firstTs; t < now; t += step) {
+          let pct;
+          if (is5h) {
+            if (t >= curStart) {
+              const frac = Math.max(0, Math.min(1, (t - curStart) / curSpan));
+              pct = 100 - (100 - w.left_pct) * frac;
+            } else {
+              const cycleIdx = Math.floor((t - curStart) / winMs);
+              const pos = ((t - curStart) % winMs + winMs) % winMs;
+              const frac = pos / winMs;
+              const mid = new Date(curStart + (cycleIdx + 0.5) * winMs);
+              const dow = mid.getDay(), hr = mid.getHours();
+              const wf = (waveFactor(seed, cycleIdx) - 0.78) / 0.46; // [0, 1]
+              const drainAmt = (dow === 0 || dow === 6)
+                ? (16 + wf * 22)
+                : (hr < 8 || hr >= 21 ? (12 + wf * 18) : (48 + wf * 42));
+              pct = 100 - drainAmt * frac;
+            }
+          } else {
+            if (t >= curStart) {
+              const frac = Math.max(0, Math.min(1, (t - curStart) / curSpan));
+              const ripple = Math.sin(frac * Math.PI * 6) * 1.4;
+              pct = 100 - (100 - w.left_pct) * frac + ripple * (1 - frac);
+            } else {
+              const prevStart = curStart - winMs;
+              const frac = Math.max(0, Math.min(1, (t - prevStart) / winMs));
+              const prevFloor = 18 + (seed % 16);
+              pct = 100 - (100 - prevFloor) * frac;
+            }
+          }
+          points.push([t, Math.max(2, Math.min(100, Math.round(pct * 10) / 10))]);
+        }
+        points.push([now, w.left_pct]);
+        out.push({ key, label, points });
+      }
+    }
+    return out;
   }
 
   buildRows(built) {

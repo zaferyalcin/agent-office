@@ -1,8 +1,9 @@
 'use strict';
 // Runs every provider, puts their sessions in one shape, groups them by workspace and adds up usage.
-const { MIN, HOUR, DAY, vendorOf } = require('./util');
+const { MIN, HOUR, DAY, vendorOf, short } = require('./util');
 const { deriveState, ageFailed, liftParents, markSuperseded, traceFailReason } = require('./state');
 const { resolveWorkspace } = require('./workspace');
+const { QuotaHistory } = require('./history');
 
 const PROVIDER_LOADERS = {
   'claude-code': () => require('./providers/claude-code'),
@@ -33,6 +34,13 @@ class Collector {
     this.cache = null; this.cacheTs = 0; this.busy = false;
     this.byId = new Map();
     this.failReasons = new Map(); // id -> { last, reason }
+    this.quotaWarnPct = typeof this.cfg.quota_warn_pct === 'number' && Number.isFinite(this.cfg.quota_warn_pct) ? this.cfg.quota_warn_pct : 10;
+    this.canOpen = this.cfg.allow_open !== false;
+    this.quotaHistory = new QuotaHistory({
+      history: this.demo ? false : this.cfg.history,
+      file: this.cfg.history_file,
+      demo: this.demo,
+    });
   }
 
   collect(nowOpt) {
@@ -144,12 +152,23 @@ class Collector {
     };
     for (const s of sessions) roll(s, 0);
     const workspaces = this.groupWorkspaces(sessions, byId);
+    const warn = this.quotaWarnPct;
+    const outQuotas = quotas.map((q) => ({
+      ...q,
+      windows: (q.windows || []).map((w) => {
+        const copy = { ...w };
+        if (copy.left_pct != null && copy.left_pct < warn) copy.low = true;
+        return copy;
+      }),
+    }));
+    if (!this.demo) this.quotaHistory.record(outQuotas, now);
     const out = sessions.map((s) => { const o = { ...s }; delete o.samples; delete o.ws; delete o.file; return o; });
     out.sort((a, b) => b.last - a.last);
     const roots = out.filter((s) => !s.parent);
     const state = {
       now, version: 3, app: { name: 'Agent Office', version: require('../package.json').version },
-      providers: provInfo, sessions: out, workspaces, usage, quotas,
+      can_open: this.canOpen, quota_warn_pct: warn,
+      providers: provInfo, sessions: out, workspaces, usage, quotas: outQuotas,
       totals: {
         working: out.filter((s) => s.state === 'working').length,
         idle: out.filter((s) => s.state === 'idle').length,
@@ -212,6 +231,163 @@ class Collector {
     return { today, vendors: list, bin_min: 10, bin_start: binStart };
   }
 
+  sessionDir(id) {
+    const s = this.byId.get(id);
+    if (!s) return null;
+    return s.cwd || (s.ws && s.ws.path) || '';
+  }
+
+  history(nowOpt) {
+    const state = this.collect(nowOpt);
+    const now = state.now;
+    const { days, bounds } = localDayWindow(now, 7);
+    const wsMap = new Map();
+    const vendorMap = new Map();
+    const rootMap = new Map();
+
+    for (const s of this.byId.values()) {
+      const list = s.samples ? s.samples.list : [];
+      if (!list.length) continue;
+      const wsId = s.ws ? s.ws.id : '~';
+      const wsName = s.ws ? s.ws.name : 'Unknown folder';
+      const root = rootOf(s, this.byId);
+      for (const x of list) {
+        const ts = x[0], model = x[1], tot = x[2] || 0;
+        if (!tot) continue;
+        const idx = dayIndexOf(ts, bounds);
+        if (idx < 0) continue;
+
+        let w = wsMap.get(wsId);
+        if (!w) { w = { id: wsId, name: wsName, tokens: new Array(7).fill(0), total: 0 }; wsMap.set(wsId, w); }
+        w.tokens[idx] += tot;
+        w.total += tot;
+
+        const v = vendorOf(model);
+        let V = vendorMap.get(v);
+        if (!V) { V = { vendor: v, label: VENDOR_LABEL[v] || v, tokens: new Array(7).fill(0), total: 0 }; vendorMap.set(v, V); }
+        V.tokens[idx] += tot;
+        V.total += tot;
+
+        let R = rootMap.get(root.id);
+        if (!R) { R = { s: root, tokens: new Array(7).fill(0), total: 0 }; rootMap.set(root.id, R); }
+        R.tokens[idx] += tot;
+        R.total += tot;
+      }
+    }
+
+    const by_workspace = [...wsMap.values()].sort((a, b) => (b.total - a.total) || a.name.localeCompare(b.name));
+    const by_vendor = [...vendorMap.values()].sort((a, b) => (b.total - a.total) || a.vendor.localeCompare(b.vendor));
+    const top_agents = [...rootMap.values()]
+      .filter((r) => !r.s.parent && r.total > 0)
+      .sort((a, b) => (b.total - a.total) || ((b.s.last || 0) - (a.s.last || 0)))
+      .slice(0, 12)
+      .map((r) => ({
+        id: r.s.id,
+        label: r.s.label,
+        workspace: r.s.ws ? r.s.ws.id : '~',
+        workspace_name: r.s.ws ? r.s.ws.name : 'Unknown folder',
+        tool: r.s.tool,
+        model: r.s.model,
+        tokens: r.tokens,
+        total: r.total,
+      }));
+
+    let quota;
+    if (this.demo && this.providers[0] && typeof this.providers[0].quotaHistory === 'function') {
+      quota = this.providers[0].quotaHistory(now);
+    } else {
+      quota = this.quotaHistory.list(now);
+    }
+
+    const res = { days, by_workspace, by_vendor, top_agents, quota };
+    if (this.demo) res.demo = true;
+    return res;
+  }
+
+  report(dayOpt, nowOpt) {
+    const state = this.collect(nowOpt);
+    const now = state.now;
+    const { days, bounds } = localDayWindow(now, 7);
+    const day = dayOpt == null || dayOpt === '' ? days[days.length - 1] : String(dayOpt);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
+    const dayIdx = days.indexOf(day);
+    if (dayIdx < 0) return null;
+
+    const dayStart = bounds[dayIdx], dayEnd = bounds[dayIdx + 1];
+    const inDay = (ts) => typeof ts === 'number' && ts >= dayStart && ts < dayEnd;
+
+    const vendorMap = new Map();
+    const rootAgg = new Map();
+    const getAgg = (root) => {
+      let a = rootAgg.get(root.id);
+      if (!a) { a = { root, tokens: 0, children: 0, activeOnDay: false }; rootAgg.set(root.id, a); }
+      return a;
+    };
+
+    for (const s of this.byId.values()) {
+      const root = rootOf(s, this.byId);
+      const agg = getAgg(root);
+      if (s.id !== root.id) agg.children++;
+      if (inDay(s.last) || inDay(s.started)) agg.activeOnDay = true;
+      const list = s.samples ? s.samples.list : [];
+      for (const x of list) {
+        const ts = x[0], model = x[1], tot = x[2] || 0;
+        if (!inDay(ts)) continue;
+        agg.activeOnDay = true;
+        if (!tot) continue;
+        agg.tokens += tot;
+        const v = vendorOf(model);
+        let V = vendorMap.get(v);
+        if (!V) { V = { vendor: v, label: VENDOR_LABEL[v] || v, tokens: 0 }; vendorMap.set(v, V); }
+        V.tokens += tot;
+      }
+    }
+
+    const wsMap = new Map();
+    let totalTokens = 0, totalAgents = 0, failed = 0, done = 0, active = 0;
+
+    for (const agg of rootAgg.values()) {
+      const r = agg.root;
+      if (r.parent || !agg.activeOnDay) continue;
+      const wsId = r.ws ? r.ws.id : '~';
+      const wsName = r.ws ? r.ws.name : 'Unknown folder';
+      let w = wsMap.get(wsId);
+      if (!w) { w = { id: wsId, name: wsName, tokens: 0, agents: [] }; wsMap.set(wsId, w); }
+      const agent = {
+        id: r.id,
+        label: r.label,
+        tool: r.tool,
+        model: r.model,
+        user: r.user || '',
+        state: r.state,
+        task: short(r.task || '', 200),
+        first: r.started || 0,
+        last: r.last || 0,
+        tokens: agg.tokens,
+        children: agg.children,
+        why: r.state === 'failed' ? (r.state_why || '') : '',
+      };
+      w.agents.push(agent);
+      w.tokens += agg.tokens;
+      totalTokens += agg.tokens;
+      totalAgents++;
+      if (r.state === 'failed') failed++;
+      else if (r.state === 'done') done++;
+      else active++;
+    }
+
+    const workspaces = [...wsMap.values()].map((w) => {
+      w.agents.sort((a, b) => (b.tokens - a.tokens) || (b.last - a.last));
+      return w;
+    }).sort((a, b) => (b.tokens - a.tokens) || (b.agents.length - a.agents.length));
+
+    const by_vendor = [...vendorMap.values()].sort((a, b) => (b.tokens - a.tokens) || a.vendor.localeCompare(b.vendor));
+    const totals = { tokens: totalTokens, agents: totalAgents, workspaces: workspaces.length, failed, done, active };
+    const markdown = buildReportMarkdown(day, totals, workspaces);
+
+    return { day, totals, by_vendor, workspaces, markdown };
+  }
+
   find(id) {
     for (const p of this.providers) if ((p.handles && p.handles(id)) || id.startsWith(prefixOf(p.id))) return p;
     return null;
@@ -222,6 +398,70 @@ class Collector {
     return p && p.available() && p.trace ? p.trace(id, limit, typeof nowOpt === 'number' ? nowOpt : undefined) : null;
   }
   expand(id, i) { const p = this.find(id); return p && p.available() && p.expand ? p.expand(id, i) : null; }
+}
+
+function formatLocalDay(d) {
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function localDayWindow(now, count) {
+  const base = new Date(now);
+  const y = base.getFullYear(), m = base.getMonth(), day = base.getDate();
+  const days = [], bounds = [];
+  for (let i = count - 1; i >= 0; i--) {
+    const d = new Date(y, m, day - i);
+    days.push(formatLocalDay(d));
+    bounds.push(d.getTime());
+  }
+  bounds.push(new Date(y, m, day + 1).getTime());
+  return { days, bounds };
+}
+function dayIndexOf(ts, bounds) {
+  if (ts < bounds[0] || ts >= bounds[bounds.length - 1]) return -1;
+  for (let i = bounds.length - 2; i >= 0; i--) if (ts >= bounds[i]) return i;
+  return -1;
+}
+function rootOf(s, byId) {
+  let cur = s;
+  const seen = new Set([cur.id]);
+  for (let d = 0; cur.parent && d < 40; d++) {
+    const p = byId.get(cur.parent);
+    if (!p || seen.has(p.id)) break;
+    seen.add(p.id);
+    cur = p;
+  }
+  return cur;
+}
+function fmtTokens(n) {
+  n = n || 0;
+  if (n >= 1e9) return (n / 1e9).toFixed(2).replace(/\.00$/, '') + 'B';
+  if (n >= 1e6) return (n / 1e6).toFixed(n >= 1e8 ? 0 : 1).replace(/\.0$/, '') + 'M';
+  if (n >= 1e4) return Math.round(n / 1e3) + 'k';
+  if (n >= 1e3) return (n / 1e3).toFixed(1).replace(/\.0$/, '') + 'k';
+  return String(Math.round(n));
+}
+function buildReportMarkdown(day, totals, workspaces) {
+  const lines = [
+    '# Agent Office daily summary, ' + day,
+    '',
+    'Totals: ' + fmtTokens(totals.tokens) + ' tokens across ' + totals.agents + ' agent' + (totals.agents === 1 ? '' : 's') +
+      ' in ' + totals.workspaces + ' workspace' + (totals.workspaces === 1 ? '' : 's') +
+      ' (' + totals.active + ' active, ' + totals.done + ' done, ' + totals.failed + ' failed).',
+  ];
+  if (!workspaces.length) {
+    lines.push('', 'No agent activity recorded for this day.');
+    return lines.join('\n') + '\n';
+  }
+  for (const w of workspaces) {
+    lines.push('', '## ' + w.name, '');
+    for (const a of w.agents) {
+      const meta = a.model ? a.tool + ', ' + a.model : a.tool;
+      const stateTxt = a.state === 'failed' && a.why ? a.state + ' (' + a.why + ')' : a.state;
+      let bullet = '- **' + a.label + '** (' + meta + '): ' + stateTxt + ', ' + fmtTokens(a.tokens) + ' tokens.';
+      if (a.task) bullet += ' Task: ' + a.task;
+      lines.push(bullet);
+    }
+  }
+  return lines.join('\n') + '\n';
 }
 // A short name that says what the agent works on, instead of the tool's generic name.
 //   "Read C:\work\agy-out\characters-ual\TASK.md and carry it through"  ->  "characters-ual"
@@ -258,4 +498,4 @@ function mergeLooseFolders(sessions) {
 }
 function prefixOf(pid) { return { 'claude-code': 'cc:', antigravity: 'ag:', codex: 'cx:', 'gemini-cli': 'gc:' }[pid] || pid + ':'; }
 
-module.exports = { Collector, VENDOR_LABEL, labelFor };
+module.exports = { Collector, VENDOR_LABEL, labelFor, formatLocalDay, fmtTokens };

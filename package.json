@@ -1,14 +1,26 @@
 {
-  "name": "agent-office",
+  "name": "agentoffice",
   "version": "0.1.0",
-  "description": "A local, read-only dashboard for the coding agents running on your computer: Claude Code, Codex, Gemini CLI and Antigravity.",
+  "description": "A local dashboard for the coding agents running on your computer: Claude Code, Codex, Gemini CLI and Antigravity.",
   "license": "MIT",
-  "bin": { "agent-office": "bin/agent-office.js" },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zaferyalcin/agent-office.git"
+  },
+  "homepage": "https://github.com/zaferyalcin/agent-office#readme",
+  "bugs": {
+    "url": "https://github.com/zaferyalcin/agent-office/issues"
+  },
+  "bin": {
+    "agent-office": "bin/agent-office.js",
+    "agentoffice": "bin/agent-office.js"
+  },
   "main": "src/collector.js",
   "files": ["bin", "src", "public", "README.md", "LICENSE"],
   "scripts": {
     "start": "node bin/agent-office.js",
-    "test": "node --test test/"
+    "test": "node --test test/",
+    "prepublishOnly": "node --test test/"
   },
   "engines": { "node": ">=18" },
   "keywords": ["claude-code", "codex", "gemini-cli", "antigravity", "agents", "dashboard", "monitor", "usage"]

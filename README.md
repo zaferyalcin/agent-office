@@ -8,8 +8,19 @@ A local, read-only dashboard that shows every coding agent running on your compu
 
 A short demo video is at [`docs/demo.mp4`](docs/demo.mp4).
 
+## Quick start
+
+```sh
+npx agentoffice                              # once published on npm
+npx github:zaferyalcin/agent-office          # run directly from GitHub
+npx agentoffice --demo                       # try with generated fictional data
+```
+
+When started with `npx`, Agent Office opens the dashboard in your browser automatically (`--no-open` turns that off).
+
 ## Contents
 
+- [Quick start](#quick-start)
 - [Why](#why)
 - [Features](#features)
 - [Supported tools](#supported-tools)
@@ -58,7 +69,23 @@ One card per model vendor (Claude, GPT, Gemini, and any other vendor that appear
 
 **Limits with exact reset times**
 
-Each plan's windows are shown separately and labelled ("5-hour window", "Weekly", and per-model weekly windows where the tool reports them). Every window shows how much is left and the exact local reset time, for example "Resets today 23:51 (in 2h 14m)". When a tool does not report a reset time, the card says so instead of guessing. See [Supported tools](#supported-tools) for what each tool reports.
+Each plan's windows are shown separately and labelled ("5-hour window", "Weekly", and per-model weekly windows where the tool reports them). Every window shows how much is left and the exact local reset time, for example "Resets today 23:51 (in 2h 14m)". When a tool does not report a reset time, the card says so instead of guessing. Windows that drop below the warning threshold (`quota_warn_pct`, default `10%`) are flagged as low so you can see the reset time before hitting a cap. See [Supported tools](#supported-tools) for what each tool reports.
+
+**Notifications**
+
+Optional browser notifications alert you when an agent stalls, fails, finishes, or when a quota window drops below `quota_warn_pct`, so you do not have to keep watching the tab.
+
+**Reports and weekly charts**
+
+A Reports view summarises the last 7 local calendar days:
+
+- **Weekly usage charts.** Daily token totals over the last 7 days broken down by workspace, by model vendor, and for the top 12 root agents (with subagent trees rolled up).
+- **Quota history.** Tracks the percentage left on each quota window over time (recorded at most once every 10 minutes, kept for 8 days). Saved to `~/.config/agent-office/quota-history.json` so it survives restarts (override with `history_file`, or set `"history": false` to keep it in memory only; never written in `--demo` mode).
+- **Daily summary.** Pick any of the last 7 days to inspect tokens, agent states and workspaces for that day, or copy a ready-to-paste English Markdown summary.
+
+**Open folder or terminal**
+
+Open any agent's working folder in your system file manager or launch a terminal in that folder directly from the dashboard. Enabled by default; set `"allow_open": false` in the config to turn it off (and hide the buttons).
 
 **Day and night themes**
 
@@ -133,15 +160,17 @@ If you drive Antigravity through a job runner that writes one folder per job, Ag
 **Run without installing (npx)**
 
 ```sh
-npx github:<owner>/agent-office --open
+npx agentoffice                        # once published on npm
+npx github:zaferyalcin/agent-office    # directly from GitHub
+npx agentoffice --demo                 # fictional data, touches no real files
 ```
 
-Replace `<owner>` with the GitHub account that hosts the repository.
+When invoked through `npx`, the browser opens automatically; pass `--no-open` to stay headless.
 
 **Clone and run**
 
 ```sh
-git clone https://github.com/<owner>/agent-office.git
+git clone https://github.com/zaferyalcin/agent-office.git
 cd agent-office
 node bin/agent-office.js --open
 ```
@@ -174,9 +203,11 @@ Usage: agent-office [options]
   --port N        port to listen on (default 4777, or AO_PORT)
   --host H        address to bind (default 127.0.0.1)
   --config FILE   config file (default: ./agent-office.config.json, then ~/.config/agent-office/config.json)
-  --open          open the dashboard in the browser
+  --open          open the dashboard in the browser (default when started via npx)
+  --no-open       do not open the browser automatically
   --once          print what was found and exit
   --demo          run on generated fictional data; touches no real files
+  -v, --version   print the version and exit
   -h, --help      show this help
 ```
 
@@ -213,6 +244,10 @@ A config file that exists but is not valid JSON stops the program with an error 
 |---|---|---|
 | `port` | `4777` | Port to listen on. Order: `--port`, then `AO_PORT`, then `port`, then 4777. |
 | `host` | `127.0.0.1` | Address to bind. Order: `--host`, then `host`. Keep the default unless you know you need something else (see [Privacy and cost](#privacy-and-cost)). |
+| `allow_open` | `true` | `false` disables `POST /api/open` (opening an agent's folder or terminal). |
+| `history` | `true` | `false` disables writing quota history to disk (keeps it in memory only). |
+| `history_file` | `~/.config/agent-office/quota-history.json` | Custom path for persisted 8-day quota history JSON. |
+| `quota_warn_pct` | `10` | Percentage threshold below which a quota window is flagged as `low`. |
 | `providers.<id>.enabled` | `true` | `false` turns that tool's reader off completely. Ids: `claude-code`, `codex`, `gemini-cli`, `antigravity`. |
 | `providers.claude-code.root` | `~/.claude/projects` | Folder with Claude Code's project logs. |
 | `providers.claude-code.quota` | `"off"` | `"oauth"` turns on the Claude usage check (both windows with reset times). Same as `AO_CLAUDE_QUOTA=oauth`. |
@@ -288,7 +323,8 @@ Claude Code sessions that have a title (set by you or generated by Claude Code) 
 
 ## Privacy and cost
 
-- **Read-only.** Agent Office only reads files. It never writes to the tools' logs or settings, and the server answers only `GET` and `HEAD` requests.
+- **Read-only toward your tools.** Agent Office never modifies your projects or the tools' logs and settings. The only file it writes is `~/.config/agent-office/quota-history.json` (at most once every 10 minutes, skipped when `"history": false` or in `--demo` mode).
+- **Guarded open action.** Every route except `POST /api/open` is `GET`/`HEAD` only (`405` otherwise). `POST /api/open` (opening a folder or terminal) is protected by the `Host`-header guard, requires `X-Agent-Office: 1` and `Content-Type: application/json` (4 KB max body), ignores any path sent by the client (it only resolves the session's own `cwd` or workspace path and verifies the folder exists), launches the OS command directly without a shell string, and can be disabled completely with `"allow_open": false`.
 - **Local only.** The server binds to `127.0.0.1` by default, so nothing outside your computer can reach it.
 - **Host-header guard.** When bound to `127.0.0.1`, the server rejects any request whose `Host` header is not `127.0.0.1:<port>` or `localhost:<port>`. This blocks DNS-rebinding attacks, where a web page you visit tries to reach local servers through its own domain name. Static files are served only from `public/`. If you bind to another address with `--host`, this guard is off and anyone who can reach that address can see your agents' tasks and logs, so do that only on a network you trust.
 - **No telemetry, no tokens.** Agent Office sends no analytics and never calls a model.
@@ -335,7 +371,9 @@ Claude Code sessions that have a title (set by you or generated by Claude Code) 
 ```text
 bin/agent-office.js        command line entry point (options, --once, starts the server)
 src/server.js              HTTP server, config loading, host guard, static files, JSON API
-src/collector.js           runs the providers, builds the shared state, workspaces, usage and labels
+src/collector.js           runs the providers, builds the shared state, history, reports, workspaces, usage and labels
+src/history.js             rolling 8-day quota history with throttled JSON persistence
+src/open.js                platform launcher for opening an agent's folder or terminal
 src/state.js               state rules shared by all tools
 src/workspace.js           folder -> git repository / worktree / branch, and folder guessing
 src/util.js                incremental JSONL reader, token samples, vendor detection, file helpers
@@ -355,11 +393,14 @@ test/                      tests for node:test
 start.ps1                  Windows helper
 ```
 
-The server exposes three read-only endpoints, used by the page:
+The server exposes these endpoints, used by the page:
 
-- `GET /api/state`: the whole state (providers, sessions, workspaces, usage, quotas, totals).
+- `GET /api/state`: the whole state (providers, sessions, workspaces, usage, quotas with `low` warnings, totals, `can_open`, `quota_warn_pct`).
+- `GET /api/history`: 7-day local-date usage breakdown (`by_workspace`, `by_vendor`, `top_agents`) and quota window history (`quota`).
+- `GET /api/report?day=YYYY-MM-DD`: daily summary and Markdown export for today (default) or any of the last 7 local days (`400` otherwise).
 - `GET /api/trace/<id>?limit=30`: the activity log, files and result for one agent (`limit=all` for everything).
 - `GET /api/trace/<id>?expand=<step>`: the full text of one step (Antigravity).
+- `POST /api/open`: open a session's folder or a terminal there (`X-Agent-Office: 1`, `Content-Type: application/json`, body `{ "id", "what": "folder" | "terminal" }`; disabled when `allow_open: false`).
 
 **Running tests**
 

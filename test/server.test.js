@@ -2,20 +2,26 @@
 // Real HTTP server integration tests against an empty temp config (never reads the machine's logs).
 const test = require('node:test');
 const assert = require('node:assert');
+const EventEmitter = require('events');
 const fs = require('fs');
 const http = require('http');
 const os = require('os');
 const path = require('path');
 const { serve, loadConfig } = require('../src/server');
 
-function request({ port, reqPath, method = 'GET', headers = {} }) {
+function request({ port, reqPath, method = 'GET', headers = {}, body }) {
   return new Promise((resolve, reject) => {
+    const buf = body !== undefined ? Buffer.from(body, 'utf8') : null;
+    const reqHeaders = { Connection: 'close', ...headers };
+    if (buf !== null && !('Content-Length' in reqHeaders) && !('content-length' in reqHeaders)) {
+      reqHeaders['Content-Length'] = buf.length;
+    }
     const req = http.request({
       host: '127.0.0.1',
       port,
       path: reqPath,
       method,
-      headers: { Connection: 'close', ...headers },
+      headers: reqHeaders,
       agent: false,
     }, (res) => {
       const chunks = [];
@@ -29,7 +35,8 @@ function request({ port, reqPath, method = 'GET', headers = {} }) {
       });
     });
     req.on('error', reject);
-    req.end();
+    if (buf !== null) req.end(buf);
+    else req.end();
   });
 }
 
@@ -268,4 +275,248 @@ test('loadConfig() throws on a missing or empty explicit config path', () => {
   const missing = path.join(os.tmpdir(), 'ao-definitely-missing-' + Date.now() + '.json');
   assert.throws(() => loadConfig(missing), /not found/i);
   assert.throws(() => loadConfig(''), /empty/i);
+});
+
+test('HTTP /api/history, /api/report and /api/open guards, cwd resolution and platform spawn', async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-open-test-'));
+  const ccRoot = path.join(tmpDir, 'cc-projects');
+  const projDir = path.join(tmpDir, 'my-service');
+  const ccProjDir = path.join(ccRoot, 'proj-a');
+  fs.mkdirSync(path.join(projDir, '.git'), { recursive: true });
+  fs.writeFileSync(path.join(projDir, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+  fs.mkdirSync(path.join(ccProjDir, 'sess-1', 'subagents'), { recursive: true });
+
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
+  const nowIso = (msAgo) => new Date(Math.max(todayStart.getTime() + 1000, Date.now() - msAgo)).toISOString();
+  const base = { cwd: projDir, gitBranch: 'main', entrypoint: 'cli', sessionId: 'sess-1' };
+  const mainLines = [
+    { ...base, type: 'user', timestamp: nowIso(60e3), message: { role: 'user', content: 'Implement weekly history endpoint' } },
+    { ...base, type: 'assistant', timestamp: nowIso(30e3), message: { id: 'm1', model: 'claude-opus-5-5', stop_reason: 'end_turn', content: [{ type: 'text', text: 'Done' }], usage: { input_tokens: 1000, cache_read_input_tokens: 4000, output_tokens: 500 } } },
+  ];
+  fs.writeFileSync(path.join(ccProjDir, 'sess-1.jsonl'), mainLines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+  fs.writeFileSync(
+    path.join(ccProjDir, 'sess-1', 'subagents', 'agent-sub1.jsonl'),
+    JSON.stringify({ ...base, type: 'assistant', timestamp: nowIso(20e3), message: { id: 'm2', model: 'claude-haiku-5-5', stop_reason: 'end_turn', content: [{ type: 'text', text: 'Tests ok' }], usage: { input_tokens: 200, cache_read_input_tokens: 800, output_tokens: 100 } } }) + '\n'
+  );
+  fs.writeFileSync(
+    path.join(ccProjDir, 'sess-1', 'subagents', 'agent-sub1.meta.json'),
+    JSON.stringify({ agentType: 'tester', description: 'Run unit tests' })
+  );
+
+  const cfgFile = path.join(tmpDir, 'config.json');
+  fs.writeFileSync(cfgFile, JSON.stringify({
+    history: false,
+    providers: {
+      'claude-code': { root: ccRoot, quota: 'off' },
+      antigravity: { enabled: false },
+      codex: { enabled: false },
+      'gemini-cli': { enabled: false },
+    },
+  }));
+
+  const spawns = [];
+  const fakeSpawn = (cmd, args, opts) => {
+    const child = new EventEmitter();
+    child.unref = () => {};
+    spawns.push({ cmd, args, opts });
+    return child;
+  };
+
+  const origLog = console.log;
+  console.log = () => {};
+  const { srv } = serve({ port: 0, host: '127.0.0.1', config: cfgFile, spawn: fakeSpawn, platform: 'linux' });
+  try {
+    if (!srv.listening) {
+      await new Promise((resolve, reject) => {
+        srv.once('listening', resolve);
+        srv.once('error', reject);
+      });
+    }
+    const { port } = srv.address();
+
+    await t.test('GET /api/state exposes can_open and quota_warn_pct', async () => {
+      const res = await request({ port, reqPath: '/api/state' });
+      assert.strictEqual(res.status, 200);
+      const data = JSON.parse(res.body);
+      assert.strictEqual(data.can_open, true);
+      assert.strictEqual(data.quota_warn_pct, 10);
+    });
+
+    await t.test('GET /api/history returns 7 days and rolls up child tokens into top_agents', async () => {
+      const res = await request({ port, reqPath: '/api/history' });
+      assert.strictEqual(res.status, 200);
+      const data = JSON.parse(res.body);
+      assert.strictEqual(data.days.length, 7);
+      assert.strictEqual(data.by_workspace.length, 1);
+      assert.strictEqual(data.by_workspace[0].name, 'my-service');
+      assert.strictEqual(data.by_workspace[0].total, 6600);
+      assert.strictEqual(data.by_vendor[0].vendor, 'anthropic');
+      assert.strictEqual(data.by_vendor[0].total, 6600);
+      assert.strictEqual(data.top_agents.length, 1);
+      assert.strictEqual(data.top_agents[0].id, 'cc:sess-1');
+      assert.strictEqual(data.top_agents[0].total, 6600);
+    });
+
+    await t.test('GET /api/report defaults to today, includes markdown, and rejects bad days with 400', async () => {
+      const res = await request({ port, reqPath: '/api/report' });
+      assert.strictEqual(res.status, 200);
+      const rep = JSON.parse(res.body);
+      assert.strictEqual(rep.totals.tokens, 6600);
+      assert.strictEqual(rep.totals.agents, 1);
+      assert.ok(rep.markdown.includes('## my-service'));
+
+      const bad1 = await request({ port, reqPath: '/api/report?day=2020-01-01' });
+      assert.strictEqual(bad1.status, 400);
+      const bad2 = await request({ port, reqPath: '/api/report?day=not-a-day' });
+      assert.strictEqual(bad2.status, 400);
+    });
+
+    await t.test('POST /api/open enforces header, content-type, body limit, session lookup, and ignores client path', async () => {
+      // Missing X-Agent-Office header -> 403
+      const noHdr = await request({
+        port, reqPath: '/api/open', method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: 'cc:sess-1', what: 'folder' }),
+      });
+      assert.strictEqual(noHdr.status, 403);
+
+      // Wrong Content-Type -> 415
+      const badCt = await request({
+        port, reqPath: '/api/open', method: 'POST',
+        headers: { 'X-Agent-Office': '1', 'Content-Type': 'text/plain' },
+        body: JSON.stringify({ id: 'cc:sess-1', what: 'folder' }),
+      });
+      assert.strictEqual(badCt.status, 415);
+
+      // Body over 4 KB -> 413
+      const tooBig = await request({
+        port, reqPath: '/api/open', method: 'POST',
+        headers: { 'X-Agent-Office': '1', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: 'cc:sess-1', what: 'folder', pad: 'x'.repeat(5000) }),
+      });
+      assert.strictEqual(tooBig.status, 413);
+
+      // Unknown session id -> 404
+      const unknown = await request({
+        port, reqPath: '/api/open', method: 'POST',
+        headers: { 'X-Agent-Office': '1', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: 'cc:does-not-exist', what: 'folder' }),
+      });
+      assert.strictEqual(unknown.status, 404);
+      assert.strictEqual(spawns.length, 0);
+
+      // Valid id with hostile client path -> uses session cwd, never client path
+      const ok = await request({
+        port, reqPath: '/api/open', method: 'POST',
+        headers: { 'X-Agent-Office': '1', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: 'cc:sess-1', what: 'folder', path: '/etc/passwd' }),
+      });
+      assert.strictEqual(ok.status, 200);
+      assert.deepStrictEqual(JSON.parse(ok.body), { ok: true, path: projDir });
+      assert.strictEqual(spawns.length, 1);
+      assert.strictEqual(spawns[0].cmd, 'xdg-open');
+      assert.deepStrictEqual(spawns[0].args, [projDir]);
+
+      // Terminal target on linux
+      const okTerm = await request({
+        port, reqPath: '/api/open', method: 'POST',
+        headers: { 'X-Agent-Office': '1', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: 'cc:sess-1', what: 'terminal' }),
+      });
+      assert.strictEqual(okTerm.status, 200);
+      assert.strictEqual(spawns.length, 2);
+      assert.strictEqual(spawns[1].cmd, 'x-terminal-emulator');
+      assert.deepStrictEqual(spawns[1].args, ['--working-directory=' + projDir]);
+    });
+  } finally {
+    console.log = origLog;
+    await new Promise((resolve) => {
+      srv.close(resolve);
+      if (typeof srv.closeAllConnections === 'function') srv.closeAllConnections();
+    });
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('POST /api/open returns 403 disabled when allow_open:false and spawns nothing in demo mode', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-open-dis-'));
+  const cfgFile = path.join(tmpDir, 'config.json');
+  fs.writeFileSync(cfgFile, JSON.stringify({
+    allow_open: false,
+    history: false,
+    providers: {
+      'claude-code': { enabled: false },
+      antigravity: { enabled: false },
+      codex: { enabled: false },
+      'gemini-cli': { enabled: false },
+    },
+  }));
+  const spawns = [];
+  const fakeSpawn = (cmd, args) => { spawns.push({ cmd, args }); return { on() {}, unref() {} }; };
+  const origLog = console.log;
+  console.log = () => {};
+
+  const { srv } = serve({ port: 0, host: '127.0.0.1', config: cfgFile, spawn: fakeSpawn });
+  try {
+    if (!srv.listening) {
+      await new Promise((resolve, reject) => {
+        srv.once('listening', resolve);
+        srv.once('error', reject);
+      });
+    }
+    const { port } = srv.address();
+    const stRes = await request({ port, reqPath: '/api/state' });
+    assert.strictEqual(JSON.parse(stRes.body).can_open, false);
+
+    const openRes = await request({
+      port, reqPath: '/api/open', method: 'POST',
+      headers: { 'X-Agent-Office': '1', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'cc:anything', what: 'folder' }),
+    });
+    assert.strictEqual(openRes.status, 403);
+    assert.deepStrictEqual(JSON.parse(openRes.body), { error: 'disabled' });
+    assert.strictEqual(spawns.length, 0);
+  } finally {
+    console.log = origLog;
+    await new Promise((resolve) => {
+      srv.close(resolve);
+      if (typeof srv.closeAllConnections === 'function') srv.closeAllConnections();
+    });
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // Demo mode: returns ok + demo + fictional path, spawns nothing
+  console.log = () => {};
+  const { srv: demoSrv } = serve({ port: 0, host: '127.0.0.1', demo: true, spawn: fakeSpawn });
+  try {
+    if (!demoSrv.listening) {
+      await new Promise((resolve, reject) => {
+        demoSrv.once('listening', resolve);
+        demoSrv.once('error', reject);
+      });
+    }
+    const { port } = demoSrv.address();
+    const res = await request({
+      port, reqPath: '/api/open', method: 'POST',
+      headers: { 'X-Agent-Office': '1', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'cc:pay-lead', what: 'terminal' }),
+    });
+    assert.strictEqual(res.status, 200);
+    assert.deepStrictEqual(JSON.parse(res.body), { ok: true, demo: true, path: '/work/ledgerline/payments-api' });
+    assert.strictEqual(spawns.length, 0, 'demo mode must not spawn anything');
+
+    const miss = await request({
+      port, reqPath: '/api/open', method: 'POST',
+      headers: { 'X-Agent-Office': '1', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'cc:missing', what: 'folder' }),
+    });
+    assert.strictEqual(miss.status, 404);
+  } finally {
+    console.log = origLog;
+    await new Promise((resolve) => {
+      demoSrv.close(resolve);
+      if (typeof demoSrv.closeAllConnections === 'function') demoSrv.closeAllConnections();
+    });
+  }
 });
