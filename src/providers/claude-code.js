@@ -9,8 +9,43 @@ const {
 } = require('../util');
 
 const MAX_FIRST = 24 * 1024 * 1024;
+const QUOTA_POLL_MS = 5 * MIN;
+const QUOTA_MAX_BACKOFF_MS = 60 * MIN;
+const QUOTA_STALE_MS = 15 * MIN;
 // bookkeeping records Claude Code writes next to the conversation; never needed here
 const SKIP_HEAD = /^\{"type":"(api-|data-flow|queue-|attachment|file-history|tools-used|derived-from|atis|denial|artifact|cost-state|mode|last-prompt|progress)/;
+
+function parseExpiresAt(v) {
+  if (typeof v === 'number' && Number.isFinite(v) && v > 0) return v < 1e12 ? v * 1000 : v;
+  if (typeof v === 'string') {
+    const s = v.trim();
+    if (!s) return 0;
+    if (/^\d+(\.\d+)?$/.test(s)) {
+      const n = Number(s);
+      return n > 0 ? (n < 1e12 ? n * 1000 : n) : 0;
+    }
+    const ts = Date.parse(s);
+    return Number.isNaN(ts) ? 0 : ts;
+  }
+  return 0;
+}
+function getHeader(headers, name) {
+  if (!headers || typeof headers !== 'object') return null;
+  const low = name.toLowerCase();
+  for (const k of Object.keys(headers)) {
+    if (k.toLowerCase() === low) return headers[k];
+  }
+  return null;
+}
+function parseRetryAfter(val, now) {
+  if (val == null) return 0;
+  const s = String(val).trim();
+  if (!s) return 0;
+  if (/^\d+(\.\d+)?$/.test(s)) return Math.max(0, Math.round(Number(s) * 1000));
+  const ts = Date.parse(s);
+  if (!Number.isNaN(ts)) return Math.max(0, ts - now);
+  return 0;
+}
 
 function textOf(content) {
   if (typeof content === 'string') return content;
@@ -136,11 +171,17 @@ class ClaudeCode {
     this.id = 'claude-code'; this.label = 'Claude Code';
     this.root = (cfg && cfg.root) || path.join(base, 'projects');
     this.configFile = process.env.CLAUDE_CONFIG_DIR ? path.join(base, '.claude.json') : path.join(os.homedir(), '.claude.json');
-    this.credFile = path.join(base, '.credentials.json');
+    this.credFile = (cfg && cfg.credFile) || path.join(base, '.credentials.json');
     this.quotaMode = (cfg && cfg.quota) || process.env.AO_CLAUDE_QUOTA || 'off';
+    this.requestFn = (cfg && cfg.request) || https.request;
+    this.fetchUsage = (cfg && cfg.fetchUsage) || null;
     this.sessions = new Map();
     this.acct = null; this.acctAt = 0;
-    this.q = { checked: 0, tried: 0, busy: false, windows: null, error: null };
+    this.q = {
+      checked: 0, tried: 0, nextTry: 0, retryAt: 0, backoff: 0,
+      authBlockedMtime: null, lastCredMtime: null,
+      busy: false, windows: null, error: null, errorCode: null,
+    };
   }
   available() { return !!statOrNull(this.root); }
   account() {
@@ -216,10 +257,18 @@ class ClaudeCode {
 
   // Exact limits: a rejected request records its reset time; the opt-in usage check reports both windows.
   quotas(now) {
+    if (typeof now !== 'number') now = Date.now();
     this.refreshQuota(now);
     const windows = [];
-    if (this.q.windows) windows.push(...this.q.windows);
-    else {
+    if (this.q.windows) {
+      for (const w of this.q.windows) {
+        if (w.resets_at && w.resets_at <= now) {
+          windows.push({ window: w.window, label: w.label, left_pct: null, resets_at: w.resets_at, note: 'reset' });
+        } else {
+          windows.push({ ...w });
+        }
+      }
+    } else {
       let hit = null;
       let lastOk = 0;
       for (const s of this.sessions.values()) {
@@ -231,38 +280,138 @@ class ClaudeCode {
       const kinds = [['five_hour', '5h'], ['seven_day', 'week']];
       for (const [k, w] of kinds) {
         if (hit && hit.kind === k) windows.push({ window: w, left_pct: 0, resets_at: hit.resetsAt, source: 'limit reached' });
-        else windows.push({ window: w, left_pct: null, resets_at: null, note: this.quotaMode === 'oauth' ? (this.q.error || 'checking') : 'not exposed in local files' });
+        else windows.push({ window: w, left_pct: null, resets_at: null, note: this.quotaMode === 'oauth' ? (this.q.error ? 'unavailable' : 'checking') : 'not exposed in local files' });
       }
     }
-    if (!this.sessions.size && !this.q.windows) return [];
-    return [{ id: 'claude-code', tool: this.label, label: 'Claude subscription', vendors: ['anthropic'], windows, checked: this.q.checked || null, error: this.q.windows ? null : this.q.error, optin: this.quotaMode !== 'oauth' }];
+    if (!this.sessions.size && !this.q.windows && !this.q.error) return [];
+    const checked = this.q.checked || null;
+    const stale = !!(checked && now - checked > QUOTA_STALE_MS);
+    const nextTry = this.q.retryAt && this.q.retryAt > now ? this.q.retryAt : null;
+    return [{
+      id: 'claude-code', tool: this.label, label: 'Claude subscription', vendors: ['anthropic'],
+      windows, checked, stale,
+      error: this.q.error || null, error_code: this.q.errorCode || null, next_try: nextTry,
+      optin: this.quotaMode !== 'oauth',
+    }];
   }
-  refreshQuota(now) {
-    if (this.quotaMode !== 'oauth' || this.q.busy || now - this.q.tried < 2 * MIN) return;
-    const cred = readJSONFile(this.credFile);
-    const tok = cred && cred.claudeAiOauth && cred.claudeAiOauth.accessToken;
-    this.q.tried = now;
-    if (!tok) { this.q.error = 'no local sign-in found'; return; }
-    this.q.busy = true;
-    const req = https.request({
+  scheduleBackoff(now, retryAfterVal) {
+    const expDelay = Math.min(QUOTA_MAX_BACKOFF_MS, QUOTA_POLL_MS * Math.pow(2, this.q.backoff));
+    this.q.backoff = Math.min(this.q.backoff + 1, 6);
+    const retryAfterMs = parseRetryAfter(retryAfterVal, now);
+    const delay = Math.max(expDelay, retryAfterMs);
+    this.q.nextTry = now + delay;
+    this.q.retryAt = this.q.nextTry;
+  }
+  doFetchUsage(tok, cb) {
+    if (this.fetchUsage) {
+      this.fetchUsage(tok, cb);
+      return;
+    }
+    let done = false;
+    const finish = (err, res) => { if (done) return; done = true; cb(err, res); };
+    const req = this.requestFn({
       host: 'api.anthropic.com', path: '/api/oauth/usage', method: 'GET', timeout: 15000,
       headers: { Authorization: 'Bearer ' + tok, 'anthropic-beta': 'oauth-2025-04-20', 'User-Agent': 'agent-office' },
     }, (res) => {
-      let body = ''; res.setEncoding('utf8'); res.on('data', (d) => { if (body.length < 1e5) body += d; });
-      res.on('end', () => {
-        this.q.busy = false;
-        const j = tryJSON(body);
-        if (res.statusCode !== 200 || !j) { this.q.error = 'usage check failed (' + res.statusCode + ')'; return; }
-        const w = [];
-        const add = (o, window, label) => { if (o && typeof o.utilization === 'number') w.push({ window, label, left_pct: Math.max(0, Math.round(100 - o.utilization)), resets_at: Date.parse(o.resets_at) || null }); };
-        add(j.five_hour, '5h'); add(j.seven_day, 'week');
-        add(j.seven_day_opus, 'week', 'Weekly, Opus'); add(j.seven_day_sonnet, 'week', 'Weekly, Sonnet');
-        this.q.windows = w.length ? w : null; this.q.checked = Date.now(); this.q.error = w.length ? null : 'no limits in the answer';
-      });
+      let body = '';
+      if (typeof res.setEncoding === 'function') res.setEncoding('utf8');
+      res.on('data', (d) => { if (body.length < 1e5) body += d; });
+      res.on('end', () => finish(null, { statusCode: res.statusCode, headers: res.headers || {}, body }));
+      res.on('error', (e) => finish(e));
     });
     req.on('timeout', () => req.destroy(new Error('timeout')));
-    req.on('error', (e) => { this.q.busy = false; this.q.error = 'usage check failed: ' + e.message; });
+    req.on('error', (e) => finish(e));
     req.end();
+  }
+  refreshQuota(now) {
+    if (typeof now !== 'number') now = Date.now();
+    if (this.quotaMode !== 'oauth' || this.q.busy) return;
+    const st = statOrNull(this.credFile);
+    const mtime = st ? st.mtimeMs : null;
+
+    // On 401/403 stop calling the endpoint until the credentials file changes.
+    if (this.q.authBlockedMtime !== null) {
+      if (mtime === this.q.authBlockedMtime) return;
+      this.q.authBlockedMtime = null;
+      this.q.backoff = 0;
+      this.q.nextTry = 0;
+    }
+    if ((this.q.errorCode === 'expired' || this.q.errorCode === 'no_creds') && mtime === this.q.lastCredMtime) return;
+    if (this.q.nextTry && now < this.q.nextTry) return;
+
+    this.q.tried = now;
+    this.q.lastCredMtime = mtime;
+    const cred = readJSONFile(this.credFile);
+    const oauth = cred && cred.claudeAiOauth;
+    const tok = oauth && oauth.accessToken;
+    if (!tok) {
+      this.q.errorCode = 'no_creds';
+      this.q.error = 'no local sign-in found';
+      this.q.retryAt = 0;
+      this.q.nextTry = 0;
+      return;
+    }
+    const expMs = parseExpiresAt(oauth.expiresAt);
+    if (expMs > 0 && expMs <= now) {
+      this.q.errorCode = 'expired';
+      this.q.error = 'sign-in expired';
+      this.q.retryAt = 0;
+      this.q.nextTry = 0;
+      return;
+    }
+
+    this.q.busy = true;
+    this.doFetchUsage(tok, (err, res) => {
+      this.q.busy = false;
+      if (err) {
+        this.scheduleBackoff(now, null);
+        this.q.errorCode = 'failed';
+        this.q.error = 'usage check failed: ' + (err.message || err);
+        return;
+      }
+      const status = res.statusCode;
+      if (status === 401 || status === 403) {
+        this.q.authBlockedMtime = mtime;
+        this.q.backoff = 0;
+        this.q.nextTry = 0;
+        this.q.retryAt = 0;
+        this.q.errorCode = 'expired';
+        this.q.error = 'sign-in expired (' + status + ')';
+        return;
+      }
+      if (status === 429 || (status >= 500 && status < 600)) {
+        this.scheduleBackoff(now, getHeader(res.headers, 'retry-after'));
+        this.q.errorCode = status === 429 ? 'rate_limit' : 'server_error';
+        this.q.error = status === 429 ? 'rate limited (429)' : 'usage check failed (' + status + ')';
+        return;
+      }
+      const j = tryJSON(res.body);
+      if (status !== 200 || !j) {
+        this.q.backoff = 0;
+        this.q.nextTry = now + QUOTA_POLL_MS;
+        this.q.retryAt = this.q.nextTry;
+        this.q.errorCode = 'failed';
+        this.q.error = 'usage check failed (' + status + ')';
+        return;
+      }
+      const w = [];
+      const add = (o, window, label) => { if (o && typeof o.utilization === 'number') w.push({ window, label, left_pct: Math.max(0, Math.round(100 - o.utilization)), resets_at: Date.parse(o.resets_at) || null }); };
+      add(j.five_hour, '5h'); add(j.seven_day, 'week');
+      add(j.seven_day_opus, 'week', 'Weekly, Opus'); add(j.seven_day_sonnet, 'week', 'Weekly, Sonnet');
+      this.q.backoff = 0;
+      this.q.authBlockedMtime = null;
+      this.q.nextTry = now + QUOTA_POLL_MS;
+      this.q.retryAt = 0;
+      this.q.windows = w.length ? w : null;
+      if (w.length) {
+        this.q.checked = now;
+        this.q.error = null;
+        this.q.errorCode = null;
+      } else {
+        this.q.error = 'no limits in the answer';
+        this.q.errorCode = 'failed';
+      }
+    });
   }
 
   trace(id, limit) {

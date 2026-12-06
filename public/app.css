@@ -480,6 +480,8 @@ label.tog { display: inline-flex; gap: 6px; align-items: center; color: var(--in
 
 .quota h3 { margin: 0; font: 650 var(--fs-3) var(--display); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .quota .src { color: var(--ink-3); font-size: var(--fs-1); margin: 2px 0 var(--sp-3); }
+.card.quota.stale { border-color: var(--stalled-line); }
+.quota .stale-age { color: var(--stalled); font-weight: 550; }
 .win { display: grid; grid-template-columns: 112px 1fr; gap: 3px 12px; padding: var(--sp-2) 0; border-top: 1px solid var(--line-soft); }
 .win:first-of-type { border-top: 0; padding-top: 0; }
 .win .name { font-size: var(--fs-2); font-weight: 550; }
@@ -487,10 +489,13 @@ label.tog { display: inline-flex; gap: 6px; align-items: center; color: var(--in
 .win .meter { height: 6px; background: var(--raise); border-radius: 3px; overflow: hidden; align-self: center; }
 .win .meter i { display: block; height: 100%; background: var(--working); border-radius: 3px; }
 .win .meter i.low { background: var(--stalled); } .win .meter i.out { background: var(--failed); }
+.quota.stale .win .meter i { background: var(--idle); opacity: .55; }
+.quota.stale .win .pct { color: var(--ink-3); }
 .win .reset { grid-column: 2; font-size: var(--fs-1); color: var(--ink-2); }
 .win .reset em { font-style: normal; color: var(--ink-3); }
 .win .note { grid-column: 2; font-size: var(--fs-1); color: var(--ink-3); }
 .hint { font-size: var(--fs-1); color: var(--ink-3); margin-top: var(--sp-2); }
+.hint.quota-err { color: var(--stalled); }
 .hint code { color: var(--ink-2); }
 
 /* ---------- inspector */

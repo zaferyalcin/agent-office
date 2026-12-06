@@ -72,6 +72,13 @@
     if (diff === 1) return t('quota.tomorrow') + ' ' + hhmm(d);
     return d.toLocaleDateString(locale(), { weekday: 'short', day: 'numeric', month: 'short' }) + ' ' + hhmm(d);
   }
+  // past reset time: "07:40" if today, otherwise "Sat 5 Dec 07:40"
+  function resetTime(ts) {
+    const d = new Date(ts), n = new Date(now());
+    const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+    if (day(d) === day(n)) return hhmm(d);
+    return d.toLocaleDateString(locale(), { weekday: 'short', day: 'numeric', month: 'short' }) + ' ' + hhmm(d);
+  }
   function fullTime(ts) { return ts ? new Date(ts).toLocaleString(locale(), { dateStyle: 'medium', timeStyle: 'short', hour12: false }) : ''; }
   // "claude-opus-5-5" -> "Claude Opus 5.5", "gemini-4-neon-high" -> "Gemini 4 Neon High", "gpt-5-codex" -> "GPT-5 Codex"
   function modelName(m) {
@@ -635,12 +642,38 @@
     h += '</section>';
     setHTML($('side'), h);
   }
+  function quotaNote(w) {
+    if (w.note === 'reset') return w.resets_at ? t('quota.resetWaiting', { time: resetTime(w.resets_at) }) : t('quota.waiting');
+    if (w.note === 'window not started') return t('quota.notStarted');
+    if (w.note === 'not exposed in local files') return t('quota.notLocal');
+    if (w.note === 'checking') return t('quota.checking');
+    if (w.note === 'unavailable') return t('quota.unavailable');
+    return w.note || '';
+  }
+  function quotaReason(q) {
+    if (!q.error && !q.error_code) return '';
+    const rem = q.next_try ? q.next_try - now() : 0;
+    if (q.error_code === 'expired') return t('quota.err.expired');
+    if (q.error_code === 'no_creds') return t('quota.err.noCreds');
+    if (q.error_code === 'rate_limit') return rem >= 1000 ? t('quota.err.rateLimitNext', { d: dur(rem) }) : t('quota.err.rateLimit');
+    if (q.error_code === 'server_error' || q.error_code === 'failed') return rem >= 1000 ? t('quota.err.failedNext', { d: dur(rem) }) : (q.error || '');
+    return q.error || '';
+  }
   function quotaCard(q) {
     const order = { '5h': 0, day: 1, week: 2, other: 3 };
     const wins = [...q.windows].sort((a, b) => (order[a.window] - order[b.window]));
     const vnames = (q.vendors || []).map((v) => ({ anthropic: 'Claude', openai: 'GPT', google: 'Gemini' })[v] || v);
-    let h = '<div class="card quota mqs"><h3>' + mq(esc(q.tool + (q.label && q.label !== q.tool ? ': ' + q.label : ''))) + '</h3><div class="src">' +
-      esc([q.shared && vnames.length > 1 ? t('quota.shared', { v: vnames.join(', ') }) : '', q.checked ? t('quota.checked', { s: dur(now() - q.checked) }) : ''].filter(Boolean).join('. ')) + '</div>';
+    const stale = !!q.stale;
+    const srcParts = [];
+    if (q.shared && vnames.length > 1) srcParts.push(esc(t('quota.shared', { v: vnames.join(', ') })));
+    if (q.checked) {
+      const age = dur(now() - q.checked);
+      srcParts.push(stale
+        ? '<span class="stale-age" title="' + esc(fullTime(q.checked)) + '">' + esc(t('quota.lastReading', { s: age })) + '</span>'
+        : '<span title="' + esc(fullTime(q.checked)) + '">' + esc(t('quota.checked', { s: age })) + '</span>');
+    }
+    let h = '<div class="card quota mqs' + (stale ? ' stale' : '') + '"><h3>' + mq(esc(q.tool + (q.label && q.label !== q.tool ? ': ' + q.label : ''))) + '</h3><div class="src">' +
+      srcParts.join('. ') + '</div>';
     let needOptin = false;
     for (const w of wins) {
       const name = w.label || t('quota.' + w.window);
@@ -650,14 +683,22 @@
         const cls = pct <= 0 ? 'out' : pct < 20 ? 'low' : '';
         h += '<div style="display:grid;grid-template-columns:1fr 70px;gap:10px;align-items:center"><div class="meter"><i class="' + cls + '" style="width:' + Math.max(0, Math.min(100, pct)) + '%"></i></div><div class="pct">' +
           esc(pct <= 0 ? t('quota.reached') : t('quota.left', { p: Math.round(pct) })) + '</div></div>';
-      } else h += '<div class="note">' + esc(w.note === 'window not started' ? t('quota.notStarted') : w.note === 'not exposed in local files' ? t('quota.notLocal') : (w.note || '')) + '</div>';
-      if (w.resets_at) h += '<div class="reset" title="' + esc(fullTime(w.resets_at)) + '">' + esc(t('quota.resets', { when: when(w.resets_at) })) + ' <em>(' + esc(t('quota.in', { d: dur(w.resets_at - now()) })) + ')</em></div>';
-      else if (pct != null) h += '<div class="note">' + esc(t('quota.noReset')) + '</div>';
-      else if (w.note === 'window not started') h += '';
+      } else {
+        const noteTitle = w.note === 'reset' && w.resets_at ? ' title="' + esc(fullTime(w.resets_at)) + '"' : '';
+        h += '<div class="note"' + noteTitle + '>' + esc(quotaNote(w)) + '</div>';
+      }
+      if (w.note === 'reset') {
+        // reset time is already shown in the note above
+      } else if (w.resets_at) {
+        const rem = w.resets_at - now();
+        if (rem >= 1000) h += '<div class="reset" title="' + esc(fullTime(w.resets_at)) + '">' + esc(t('quota.resets', { when: when(w.resets_at) })) + ' <em>(' + esc(t('quota.in', { d: dur(rem) })) + ')</em></div>';
+        else h += '<div class="reset" title="' + esc(fullTime(w.resets_at)) + '">' + esc(t('quota.resetAt', { time: resetTime(w.resets_at) })) + '</div>';
+      } else if (pct != null) h += '<div class="note">' + esc(t('quota.noReset')) + '</div>';
       if (w.note === 'not exposed in local files') needOptin = true;
       h += '</div>';
     }
-    if (q.error && !needOptin) h += '<div class="hint">' + esc(q.error) + '</div>';
+    const reason = !needOptin ? quotaReason(q) : '';
+    if (reason) h += '<div class="hint' + (stale || q.error_code ? ' quota-err' : '') + '">' + esc(reason) + '</div>';
     if (needOptin && q.optin) h += '<div class="hint">' + esc(t('quota.optin')) + '</div>';
     return h + '</div>';
   }
