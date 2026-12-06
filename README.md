@@ -1,4 +1,4 @@
-﻿# Agent Office
+# Agent Office
 
 A local, read-only dashboard that shows every coding agent running on your computer (Claude Code, Codex, Gemini CLI and Antigravity), what each one is doing, and how much of your plan's limits is left.
 
