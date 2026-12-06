@@ -8,7 +8,14 @@ A local, read-only dashboard that shows every coding agent running on your compu
 
 ![Reports: daily summary and weekly charts](docs/screenshot-reports.png)
 
-A short demo video is at [`docs/demo.mp4`](docs/demo.mp4).
+### Videos
+
+[![Full tour of Agent Office: install, every feature, with captions](docs/tour-poster.jpg)](docs/tour.mp4)
+
+- [**Full tour** (4.5 min, captioned)](docs/tour.mp4): installing it, then every feature with a caption that says what it does.
+- [**Short demo** (40 s)](docs/demo.mp4): the key features only.
+
+Both are silent, 1920x1080, and recorded in demo mode (`--demo`), so every project, person and number in them is made up.
 
 ## Quick start
 
@@ -154,6 +161,28 @@ What is shown for each tool:
 If you drive Antigravity through a job runner that writes one folder per job, Agent Office can list those jobs too, including jobs that have not produced a transcript yet. Point `providers.antigravity.runs` at the folder. Each job folder is named `<yyyymmdd>-<hhmmss>-<agent>` and may contain `status.json` (with a `state` of `running`, `done`, `failed` or `stalled`, and a `note`), `run.json` (with the `conversation_id`), `task.md`, `response.md`, `stderr.log` and `events.log`. The runner's reported state takes priority over the state derived from the log.
 
 ## Requirements and install
+
+**Step by step**
+
+1. Install [Node.js](https://nodejs.org/) 18 or newer, then check it in a terminal:
+   ```sh
+   node -v        # v18.0.0 or newer
+   ```
+2. Start Agent Office. Either run it straight from GitHub:
+   ```sh
+   npx github:zaferyalcin/agent-office
+   ```
+   or clone it and run it from the checkout:
+   ```sh
+   git clone https://github.com/zaferyalcin/agent-office.git
+   cd agent-office
+   node bin/agent-office.js --open
+   ```
+3. Your browser opens <http://127.0.0.1:4777/>. Agents you ran recently with Claude Code, Codex, Gemini CLI or Antigravity show up by themselves; there is nothing to sign in to or set up.
+4. No agents yet, or just looking? Add `--demo` to either command to see it full of fictional data.
+5. Optional: turn on the bell for notifications, and copy `agent-office.config.example.json` to `agent-office.config.json` to change the port, the quota warning level or which tools are read (see [Configuration](#configuration)).
+6. Stop it with `Ctrl+C` in the terminal.
+
 
 - **Node.js 18 or newer** (`"engines": { "node": ">=18" }`).
 - **No dependencies.** There is no `npm install` step and no build step. The only third-party code is three.js for the Studio, which is bundled in `public/vendor/three/` and loaded by the browser only when the Studio opens.
