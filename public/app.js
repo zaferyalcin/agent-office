@@ -199,7 +199,7 @@
 
   // ---------------------------------------------------------------- render
   function render() {
-    renderLive(); renderKpis(); renderQuotaBanner(); renderChips(); renderTopo(); renderRooms(); renderSide();
+    renderLive(); renderKpis(); renderQuotaBanner(); renderUpdateBanner(); renderChips(); renderTopo(); renderRooms(); renderSide();
     if (studio) studio.update(studioData());
     if (S.view === 'reports') renderReports();
   }
@@ -1175,6 +1175,25 @@
     el.hidden = false;
   }
 
+  // ---------------------------------------------------------------- update notice
+  function renderUpdateBanner() {
+    const el = $('updateBanner');
+    if (!el) return;
+    const u = S.data && S.data.update;
+    let hidden = '';
+    try { hidden = localStorage.getItem('ao.updateDismiss') || ''; } catch (e) { /* ignore */ }
+    if (!u || !u.latest || hidden === u.latest) { el.hidden = true; return; }
+    const cmd = u.how === 'git' ? 'git pull' : 'npx agentoffice@latest';
+    const url = typeof u.url === 'string' && /^https:\/\/github\.com\//.test(u.url) ? u.url : '';
+    const html = '<span class="ub-text">' + esc(t('update.available', { v: u.latest, cur: u.current })) +
+      ' <span class="ub-how">' + esc(t('update.how')) + ' <code>' + esc(cmd) + '</code></span>' +
+      (url ? ' <a href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">' + esc(t('update.notes')) + '</a>' : '') + '</span>' +
+      '<button type="button" class="qb-close" data-dismiss-update="' + esc(u.latest) + '" aria-label="' + esc(t('update.dismiss')) +
+      '" title="' + esc(t('update.dismiss')) + '">' + CLOSE_IC + '</button>';
+    setHTML(el, html);
+    el.hidden = false;
+  }
+
   // ---------------------------------------------------------------- open folder / terminal
   async function openAgentPath(id, what) {
     if (!id || (what !== 'folder' && what !== 'terminal')) return;
@@ -1733,7 +1752,7 @@
     document.body.classList.toggle('view-reports', v === 'reports');
     $('reports').hidden = v !== 'reports';
     hideChartTip();
-    renderQuotaBanner();
+    renderQuotaBanner(); renderUpdateBanner();
     if (v !== 'reports') clearTimeout(reportsTimer);
     if (v === 'office') refit();
     if (v === 'reports') {
@@ -1813,12 +1832,18 @@
     renderNotifyBtn();
   };
 
+  $('updateBanner').onclick = (e) => {
+    const btn = e.target.closest('[data-dismiss-update]');
+    if (!btn) return;
+    try { localStorage.setItem('ao.updateDismiss', btn.dataset.dismissUpdate); } catch (err) { /* ignore */ }
+    $('updateBanner').hidden = true;
+  };
   $('quotaBanner').onclick = (e) => {
     const btn = e.target.closest('[data-dismiss-quota]');
     if (!btn) return;
     S.dismissedQuotas[btn.dataset.dismissQuota] = Number(btn.dataset.resetsAt) || 0;
     saveMap('ao.quotaDismiss', S.dismissedQuotas);
-    renderQuotaBanner();
+    renderQuotaBanner(); renderUpdateBanner();
   };
 
   // theme: follows the system until the person picks one, then the choice is kept in localStorage
@@ -1873,7 +1898,7 @@
   $('langMenu').onclick = (e) => {
     const b = e.target.closest('[data-lang]'); if (!b) return;
     S.lang = b.dataset.lang; safeSet('ao.lang', S.lang); langMenu(false); applyStatic();
-    for (const id of ['kpis', 'rooms', 'side', 'toolChips', 'topo', 'quotaBanner', 'reports']) if ($(id)) $(id)._html = null;
+    for (const id of ['kpis', 'rooms', 'side', 'toolChips', 'topo', 'quotaBanner', 'updateBanner', 'reports']) if ($(id)) $(id)._html = null;
     if (S.data) render();
     else if (S.view === 'reports') renderReports();
     if (studio) studio.relabel();

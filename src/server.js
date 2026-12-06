@@ -6,6 +6,7 @@ const path = require('path');
 const http = require('http');
 const { Collector } = require('./collector');
 const { openPath } = require('./open');
+const { UpdateChecker, updateCheckEnabled } = require('./update');
 const { tryJSON, readText, statOrNull } = require('./util');
 
 const PUBLIC = path.resolve(__dirname, '..', 'public');
@@ -61,6 +62,7 @@ function serve(opts) {
   const host = opts.host || cfg.host || '127.0.0.1';
   const reqPort = pickPort(opts.port, process.env.AO_PORT, cfg.port);
   const col = new Collector(cfg);
+  const updates = opts.updateCheck !== false && updateCheckEnabled(cfg) ? new UpdateChecker({ fetch: opts.fetch }).start() : null;
   const okHosts = new Set();
   const setOkHosts = (p) => {
     okHosts.clear();
@@ -107,7 +109,12 @@ function serve(opts) {
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, '{"error":"read-only"}');
     try {
-      if (u.pathname === '/api/state') return send(res, 200, JSON.stringify(col.collect()));
+      if (u.pathname === '/api/state') {
+        const st = col.collect();
+        const upd = updates ? updates.info() : null;
+        if (upd) st.update = upd; else delete st.update;
+        return send(res, 200, JSON.stringify(st));
+      }
       if (u.pathname === '/api/history') return send(res, 200, JSON.stringify(col.history()));
       if (u.pathname === '/api/report') {
         const r = col.report(u.searchParams.get('day'));
@@ -150,7 +157,8 @@ function serve(opts) {
     console.log('Found: ' + (avail.length ? avail.join(', ') : 'no agent logs yet') + (cfg._file ? '  (config: ' + cfg._file + ')' : ''));
     if (opts.open) openBrowser('http://' + host + ':' + port + '/');
   });
-  return { srv, col };
+  srv.on('close', () => { if (updates) updates.stop(); });
+  return { srv, col, updates };
 }
 
 function readJsonBody(req, maxBytes, cb) {

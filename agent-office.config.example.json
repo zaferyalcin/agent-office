@@ -4,6 +4,7 @@
   "allow_open": true,
   "history": true,
   "quota_warn_pct": 10,
+  "update_check": true,
   "providers": {
     "claude-code": { "enabled": true, "quota": "off" },
     "codex": { "enabled": true },
