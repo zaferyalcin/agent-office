@@ -15,15 +15,56 @@
   function saveSet(key, set) {
     try { localStorage.setItem(key, JSON.stringify([...set])); } catch (e) { /* storage blocked */ }
   }
+  function loadMap(key) {
+    try {
+      const v = JSON.parse(localStorage.getItem(key) || '{}');
+      return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+    } catch (e) { return {}; }
+  }
+  function saveMap(key, obj) {
+    try { localStorage.setItem(key, JSON.stringify(obj)); } catch (e) { /* storage blocked */ }
+  }
   const S = {
     data: null, lastOk: 0, error: false, paused: false, view: 'office',
     hours: +(localStorage.getItem('ao.hours') || 24), showDone: localStorage.getItem('ao.done') === '1',
     q: '', tool: 'all', openRooms: new Set(), openRows: new Set(), openKids: new Set(),
     closedRooms: loadSet('ao.closed'), openQuiet: loadSet('ao.open'), closedQuiet: new Set(),
+    dismissed: loadMap('ao.dismissed'),
     sel: null, trace: null, traceFor: null, tab: 'activity',
     lang: (window.LANGS.some((l) => l.id === localStorage.getItem('ao.lang')) && localStorage.getItem('ao.lang')) || 'en',
     topo: localStorage.getItem('ao.topo') !== '0',
   };
+  function isDismissed(s) {
+    if (!s || s.state !== 'failed') return false;
+    const ts = S.dismissed[s.id];
+    return typeof ts === 'number' && (s.last || 0) <= ts;
+  }
+  const effState = (s) => (isDismissed(s) ? 'done' : s.state);
+  function pruneDismissed() {
+    if (!S.data) return;
+    let changed = false;
+    for (const s of S.data.sessions) {
+      if (typeof S.dismissed[s.id] === 'number' && (s.last || 0) > S.dismissed[s.id]) {
+        delete S.dismissed[s.id];
+        changed = true;
+      }
+    }
+    if (changed) saveMap('ao.dismissed', S.dismissed);
+  }
+  function dismissSession(id) {
+    const s = byId(id);
+    if (!s) return;
+    S.dismissed[id] = s.last || now();
+    saveMap('ao.dismissed', S.dismissed);
+    S.openRows.delete(id);
+    render();
+  }
+  function studioData() {
+    if (!S.data) return null;
+    if (!S.data.sessions.some(isDismissed)) return S.data;
+    const sessions = S.data.sessions.map((s) => (isDismissed(s) ? { ...s, state: 'done', ended_badly: true } : s));
+    return { ...S.data, sessions };
+  }
   let studio = null, studioLoading = false, pollTimer = null, traceTimer = null;
 
   // ---------------------------------------------------------------- text and formatting
@@ -111,6 +152,7 @@
         const r = await fetch('api/state', { cache: 'no-store' });
         if (!r.ok) throw new Error(r.status);
         S.data = await r.json(); S.lastOk = Date.now(); S.error = false;
+        pruneDismissed();
         render();
       } catch (e) { S.error = true; renderLive(); }
     }
@@ -126,13 +168,13 @@
       const hay = [s.label, s.name, s.role, s.task, s.tool, s.model, modelName(s.model), s.cwd, s.branch, s.user, s.last_action].join(' ').toLowerCase();
       if (!hay.includes(S.q)) return false;
     }
-    return ACTIVE.has(s.state) || s.last >= now() - S.hours * 3600e3;
+    return ACTIVE.has(effState(s)) || s.last >= now() - S.hours * 3600e3;
   }
 
   // ---------------------------------------------------------------- render
   function render() {
     renderLive(); renderKpis(); renderChips(); renderTopo(); renderRooms(); renderSide();
-    if (studio) studio.update(S.data);
+    if (studio) studio.update(studioData());
   }
   function renderLive() {
     const el = $('live');
@@ -151,7 +193,7 @@
     if (tools.length < 2) { setHTML($('toolChips'), ''); return; }
     const chip = (id, label, n) => '<button class="chip" data-tool="' + esc(id) + '" aria-pressed="' + (S.tool === id) + '">' + esc(label) + (n != null ? '<span class="n">' + n + '</span>' : '') + '</button>';
     const counts = {};
-    for (const s of S.data.sessions) if (ACTIVE.has(s.state)) counts[s.tool] = (counts[s.tool] || 0) + 1;
+    for (const s of S.data.sessions) if (ACTIVE.has(effState(s))) counts[s.tool] = (counts[s.tool] || 0) + 1;
     setHTML($('toolChips'), chip('all', t('all')) + ' ' + tools.map((p) => chip(p.label, p.label, counts[p.label] || 0)).join(' '));
   }
 
@@ -216,8 +258,8 @@
   }
   function roomAlertReasons(own) {
     const out = [];
-    const stalled = own.filter((s) => s.state === 'stalled').sort((a, b) => (a.last || 0) - (b.last || 0));
-    const failed = own.filter((s) => s.state === 'failed').sort((a, b) => (b.last || 0) - (a.last || 0));
+    const stalled = own.filter((s) => effState(s) === 'stalled').sort((a, b) => (a.last || 0) - (b.last || 0));
+    const failed = own.filter((s) => effState(s) === 'failed').sort((a, b) => (b.last || 0) - (a.last || 0));
     if (stalled.length) {
       const s = stalled[0];
       const perm = /permission/i.test(String(s.last_action || '') + ' ' + String(s.state_why || ''));
@@ -227,9 +269,11 @@
     }
     if (failed.length) {
       const s = failed[0];
-      const why = /abandoned/i.test(String(s.state_why || '')) ? t('room.why.stopped') : t('room.why.error');
+      const rawWhy = String(s.state_why || '');
+      const shortWhy = /abandoned/i.test(rawWhy) ? t('room.why.stopped') : t('room.why.error');
+      const why = /^last step failed:/i.test(rawWhy) ? rawWhy : shortWhy;
       const who = sessionTitle(s);
-      out.push({ cls: 'failed', text: who ? who + ': ' + why : why, short: why });
+      out.push({ cls: 'failed', text: who ? who + ': ' + why : why, short: shortWhy });
     }
     return out;
   }
@@ -323,9 +367,9 @@
     }
     const kids = new Map();
     for (const s of sessions) if (s.parent && ids.has(s.parent)) { if (!kids.has(s.parent)) kids.set(s.parent, []); kids.get(s.parent).push(s); }
-    const treeActive = (s, d) => ACTIVE.has(s.state) || (d < 20 && (kids.get(s.id) || []).some((k) => treeActive(k, d + 1)));
-    const treeFailed = (s, d) => s.state === 'failed' || (d < 20 && (kids.get(s.id) || []).some((k) => treeFailed(k, d + 1)));
-    const sortFn = (a, b) => (STATE_ORDER[a.state] - STATE_ORDER[b.state]) || (b.last - a.last);
+    const treeActive = (s, d) => ACTIVE.has(effState(s)) || (d < 20 && (kids.get(s.id) || []).some((k) => treeActive(k, d + 1)));
+    const treeFailed = (s, d) => effState(s) === 'failed' || (d < 20 && (kids.get(s.id) || []).some((k) => treeFailed(k, d + 1)));
+    const sortFn = (a, b) => (STATE_ORDER[effState(a)] - STATE_ORDER[effState(b)]) || (b.last - a.last);
     const roomSort = (a, b) => ((a.w.id === '~' ? 1 : 0) - (b.w.id === '~' ? 1 : 0)) || (b.last - a.last);
     const todayStart = new Date(now()); todayStart.setHours(0, 0, 0, 0);
     const todayMs = todayStart.getTime();
@@ -338,7 +382,8 @@
       const counts = { working: 0, idle: 0, stalled: 0, failed: 0, done: 0, total: own.length };
       let last = 0;
       for (const s of own) {
-        if (counts[s.state] != null) counts[s.state]++;
+        const st = effState(s);
+        if (counts[st] != null) counts[st]++;
         if ((s.last || 0) > last) last = s.last;
       }
       if (!last) last = w.last || 0;
@@ -441,18 +486,18 @@
   }
   function avatar(s, x, y) {
     // rounded-square vendor tile with geometric tool glyph and corner state badge
-    const cx = x + 22, cy = y + NH / 2, bx = cx + 13, by = cy + 13;
+    const cx = x + 22, cy = y + NH / 2, bx = cx + 13, by = cy + 13, st = effState(s);
     let badge;
-    if (s.state === 'working') {
+    if (st === 'working') {
       badge = '<circle cx="' + bx + '" cy="' + by + '" r="5" class="badge-cut"/>' +
         '<circle cx="' + bx + '" cy="' + by + '" r="5.4" class="badge-ring"/>' +
         '<circle cx="' + bx + '" cy="' + by + '" r="3.3" class="badge-dot"/>';
-    } else if (s.state === 'stalled') {
+    } else if (st === 'stalled') {
       badge = '<circle cx="' + bx + '" cy="' + by + '" r="6.3" class="badge-cut"/>' +
         '<circle cx="' + bx + '" cy="' + by + '" r="5" class="badge-dot"/>' +
         '<path d="M' + bx + ' ' + (by - 2.6) + 'v2.9" class="badge-mark"/>' +
         '<circle cx="' + bx + '" cy="' + (by + 2.3) + '" r="0.85" class="badge-mark-dot"/>';
-    } else if (s.state === 'failed') {
+    } else if (st === 'failed') {
       badge = '<circle cx="' + bx + '" cy="' + by + '" r="6.3" class="badge-cut"/>' +
         '<circle cx="' + bx + '" cy="' + by + '" r="5" class="badge-dot"/>' +
         '<path d="M' + (bx - 2) + ' ' + (by - 2) + 'l4 4m0-4l-4 4" class="badge-mark"/>';
@@ -475,18 +520,18 @@
     const ids = new Set(all.map((s) => s.id));
     const kids = new Map();
     for (const s of all) if (s.parent && ids.has(s.parent)) { if (!kids.has(s.parent)) kids.set(s.parent, []); kids.get(s.parent).push(s); }
-    const live = (s, d) => ACTIVE.has(s.state) || (d < 20 && (kids.get(s.id) || []).some((k) => live(k, d + 1)));
+    const live = (s, d) => ACTIVE.has(effState(s)) || (d < 20 && (kids.get(s.id) || []).some((k) => live(k, d + 1)));
     let html = '', shown = 0;
     for (const w of D.workspaces) {
       const roots = all.filter((s) => (s.workspace || '~') === w.id && (!s.parent || !ids.has(s.parent)) && live(s, 0))
-        .sort((a, b) => (STATE_ORDER[a.state] - STATE_ORDER[b.state]) || (a.started - b.started));
+        .sort((a, b) => (STATE_ORDER[effState(a)] - STATE_ORDER[effState(b)]) || (a.started - b.started));
       if (!roots.length || shown > 48) continue;
       // levels: roots, their children, grandchildren...; each level wraps into rows that fit the width
       const levels = []; let cur = roots; const parentOf = new Map();
       while (cur.length && levels.length < 6) {
         levels.push(cur);
         const next = [];
-        for (const p of cur) for (const k of (kids.get(p.id) || []).filter((k) => ACTIVE.has(k.state) || Date.now() - k.last < 3600e3).sort((a, b) => a.started - b.started)) { parentOf.set(k.id, p.id); next.push(k); }
+        for (const p of cur) for (const k of (kids.get(p.id) || []).filter((k) => ACTIVE.has(effState(k)) || Date.now() - k.last < 3600e3).sort((a, b) => a.started - b.started)) { parentOf.set(k.id, p.id); next.push(k); }
         cur = next;
       }
       const pos = new Map(); let y = HEAD;
@@ -503,20 +548,20 @@
       let edges = '', nodes = '';
       for (const [cid, pid] of parentOf) {
         const a = pos.get(pid), b = pos.get(cid); if (!a || !b) continue;
-        const c = byId(cid), x1 = a.x + NW / 2, y1 = a.y + NH, x2 = b.x + NW / 2, y2 = b.y, my = (y1 + y2) / 2;
+        const c = byId(cid), cst = effState(c), x1 = a.x + NW / 2, y1 = a.y + NH, x2 = b.x + NW / 2, y2 = b.y, my = (y1 + y2) / 2;
         const d = 'M' + x1 + ' ' + y1 + ' C' + x1 + ' ' + my + ' ' + x2 + ' ' + my + ' ' + x2 + ' ' + y2;
         const pid2 = 'e' + Math.abs(hashStr(cid));
-        edges += '<path id="' + pid2 + '" d="' + d + '" class="edge ' + esc(c.state) + '"/>';
-        if (c.state === 'working') edges += '<circle r="3" class="packet ' + vClass(c.vendor) + '"><animateMotion dur="' + (1.6 + (hashStr(cid) % 10) / 10) + 's" repeatCount="indefinite"><mpath href="#' + pid2 + '"/></animateMotion></circle>';
+        edges += '<path id="' + pid2 + '" d="' + d + '" class="edge ' + esc(cst) + '"/>';
+        if (cst === 'working') edges += '<circle r="3" class="packet ' + vClass(c.vendor) + '"><animateMotion dur="' + (1.6 + (hashStr(cid) % 10) / 10) + 's" repeatCount="indefinite"><mpath href="#' + pid2 + '"/></animateMotion></circle>';
 
       }
       for (const [id, p] of pos) {
-        const s = byId(id);
+        const s = byId(id), st = effState(s);
         // names are trimmed to the card by fitSvgText() after render; the full text is in the node's <title>
         const name = String(s.label || s.name || '').slice(0, 80), sub = String(s.role || modelName(s.model) || s.tool || '').slice(0, 80);
-        const alert = s.state === 'stalled' || s.state === 'failed';
-        const tip = name + (sub ? ' · ' + sub : '') + '\n' + t('state.' + s.state) + (s.state_why ? ': ' + s.state_why : '') + (s.task ? '\n' + String(s.task).slice(0, 300) : '');
-        nodes += '<g class="node ' + esc(s.state) + (S.sel === id ? ' sel' : '') + '" data-id="' + esc(id) + '" tabindex="0" role="button" aria-label="' + esc((s.label || s.name) + ', ' + t('state.' + s.state)) + '">' +
+        const alert = st === 'stalled' || st === 'failed';
+        const tip = name + (sub ? ' · ' + sub : '') + '\n' + t('state.' + st) + (s.state_why ? ': ' + s.state_why : '') + (s.task ? '\n' + String(s.task).slice(0, 300) : '');
+        nodes += '<g class="node ' + esc(st) + (S.sel === id ? ' sel' : '') + '" data-id="' + esc(id) + '" tabindex="0" role="button" aria-label="' + esc((s.label || s.name) + ', ' + t('state.' + st)) + '">' +
           '<title>' + esc(tip) + '</title>' +
           '<rect x="' + p.x + '" y="' + p.y + '" width="' + NW + '" height="' + NH + '" rx="12" class="card"/>' + avatar(s, p.x, p.y) +
           '<text x="' + (p.x + 46) + '" y="' + (p.y + 24) + '" class="nname"><tspan data-fit="' + (NW - 46 - (alert ? 22 : 12)) + '" data-full="' + esc(name) + '">' + esc(name) + '</tspan></text>' +
@@ -550,11 +595,12 @@
   }
 
   const CHEV = '<svg class="chev" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M4 2.5 7.5 6 4 9.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const WARN_IC = '<svg class="warn-ic" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 2.2 14.2 13.2H1.8Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M8 6.2v3.3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="11.4" r="0.85" fill="currentColor"/></svg>';
   // wrap already-escaped single-line text so fitMarquees() can slide it when it overflows
   const mq = (html) => '<span class="mq">' + html + '</span>';
   function subsPill(list, open) {
     if (!list.length) return '';
-    const bad = list.some((k) => k.state === 'stalled' || k.state === 'failed');
+    const bad = list.some((k) => { const ks = effState(k); return ks === 'stalled' || ks === 'failed'; });
     const label = list.length === 1 ? t('row.subPlus') : t('row.subsPlus', { n: list.length });
     return '<button class="subs' + (open ? ' open' : '') + (bad ? ' bad' : '') + '" type="button" data-kids="' + esc(list[0].parent) + '" aria-expanded="' + open + '">' +
       esc(label) + '</button>';
@@ -587,37 +633,46 @@
       detailCell('insp.tokens', esc(tokVal), tokTip, '') +
       detailCell('col.beat', beat.length ? '<div class="beat ' + vClass(s.vendor) + '" title="' + esc(t('usage.beat')) + '">' + ticks + '</div>' : '–', beat.length ? t('usage.beat') : '', beat.length ? 'detail-beat' : 'muted') +
       '</dl>';
+    const st = effState(s);
+    const endedBadly = st === 'done' && (s.ended_badly || isDismissed(s));
+    const dismissBtn = st === 'failed'
+      ? '<button class="btn small dismiss-btn" type="button" data-dismiss="' + esc(s.id) + '" title="' + esc(t('row.dismiss.tip')) + '">' + esc(t('row.dismiss')) + '</button>'
+      : '';
+    const whyHtml = (s.state_why || st === 'failed')
+      ? '<div class="why ' + esc(st) + (endedBadly ? ' ended-badly' : '') + '">' + (endedBadly ? WARN_IC : '') + '<span>' + esc(stateTxt) + '</span>' + dismissBtn + '</div>'
+      : '';
     return '<div class="more">' +
-      (s.state_why ? '<div class="why ' + esc(s.state) + '">' + esc(stateTxt) + '</div>' : '') +
+      whyHtml +
       (s.task ? '<div class="more-text"><span class="more-lbl">' + esc(t('row.task')) + '</span><div class="task">' + esc(s.task) + '</div></div>' : '') +
       (s.last_action && s.last_action !== s.task ? '<div class="more-text"><span class="more-lbl">' + esc(t('row.lastAction')) + '</span><div class="act">' + esc(s.last_action) + '</div></div>' : '') +
       grid + '</div>';
   }
   function row(s, depth, list, kOpen) {
     list = list || [];
+    const st = effState(s);
     const exp = S.openRows.has(s.id);
     const isSession = s.kind === 'session';
     const title = s.label || (isSession ? (s.task || s.tool) : s.name);
     const second = isSession ? (s.label && s.label !== s.task ? s.task : s.last_action) : s.task;
     const third = isSession && s.label && s.label !== s.task ? s.last_action : (isSession ? '' : s.last_action);
     const nowLine = (!sameStart(title, second) && second) || (!sameStart(title, third) && third) || '';
-    const running = (s.state === 'done' || s.state === 'failed' ? s.last : now()) - (s.started || s.last);
+    const running = (st === 'done' || st === 'failed' ? s.last : now()) - (s.started || s.last);
     const quietDur = dur(Math.max(0, now() - (s.last || s.started || now())));
-    const stateTxt = t('state.' + s.state) + (s.state_why ? ': ' + s.state_why : '');
-    const alertState = s.state === 'stalled' || s.state === 'failed';
+    const stateTxt = t('state.' + st) + (s.state_why ? ': ' + s.state_why : '');
+    const alertState = st === 'stalled' || st === 'failed';
     const why = s.state_why ? String(s.state_why).trim() : '';
     const whyHasQuiet = /\b(quiet|silent|no activity|inactive)\b/i.test(why);
-    const quietRight = s.state === 'stalled' && !whyHasQuiet;
+    const quietRight = st === 'stalled' && !whyHasQuiet;
     const subText = alertState && why ? why : nowLine;
-    const subCls = alertState && why ? ' ' + esc(s.state) : '';
+    const subCls = alertState && why ? ' ' + esc(st) : '';
     const mName = modelName(s.model);
     const timeText = quietRight ? t('row.quietFor', { d: quietDur }) : dur(running);
     const timeTip = quietRight ? (s.started ? t('insp.started') + ': ' + fullTime(s.started) : '') : (ago(s.last) || t('col.running.tip'));
-    return '<div class="agent mqs ' + esc(s.state) + (depth ? ' child' : '') + (exp ? ' open' : '') + '" role="listitem" tabindex="0" aria-expanded="' + exp + '" data-id="' + esc(s.id) + '" aria-selected="' + (S.sel === s.id) + '"' + (depth ? ' style="--depth:' + depth + '"' : '') + '>' +
-      '<span class="mark ' + esc(s.state) + '" title="' + esc(stateTxt) + '"><span class="sr">' + esc(stateTxt) + '</span></span>' +
+    return '<div class="agent mqs ' + esc(st) + (depth ? ' child' : '') + (exp ? ' open' : '') + '" role="listitem" tabindex="0" aria-expanded="' + exp + '" data-id="' + esc(s.id) + '" aria-selected="' + (S.sel === s.id) + '"' + (depth ? ' style="--depth:' + depth + '"' : '') + '>' +
+      '<span class="mark ' + esc(st) + '" title="' + esc(stateTxt) + '"><span class="sr">' + esc(stateTxt) + '</span></span>' +
       '<div class="who"><div class="agent-head"><b class="agent-name">' + mq(esc(title)) + '</b>' +
       (!isSession && s.role && s.role !== s.task ? '<span class="role">' + esc(s.role) + '</span>' : '') +
-      (alertState ? '<span class="state-tag ' + esc(s.state) + '">' + esc(t('state.' + s.state)) + '</span>' : '') +
+      (alertState ? '<span class="state-tag ' + esc(st) + '">' + esc(t('state.' + st)) + '</span>' : '') +
       subsPill(list, kOpen) + '</div>' +
       (!exp && subText ? '<div class="agent-now' + subCls + '">' + mq(esc(subText)) + '</div>' : '') +
       '</div>' +
@@ -718,12 +773,17 @@
   // ---------------------------------------------------------------- inspector
   function renderInspector() {
     const s = byId(S.sel);
+    const st = effState(s);
+    const endedBadly = st === 'done' && (s.ended_badly || isDismissed(s));
     const fact = (k, v, title) => v || v === 0 ? '<div class="mqs"><dt>' + esc(t(k)) + '</dt><dd title="' + esc(title || v) + '">' + mq(esc(v)) + '</dd></div>' : '';
     const parent = s.parent && byId(s.parent);
     const tok = (x) => x ? num(x.in + x.cache + x.out) : '';
+    const dismissBtn = st === 'failed'
+      ? '<button class="btn small dismiss-btn" type="button" data-dismiss="' + esc(s.id) + '" title="' + esc(t('row.dismiss.tip')) + '">' + esc(t('row.dismiss')) + '</button>'
+      : '';
     let h = '<button class="btn" id="back">← ' + esc(t('insp.back')) + '</button>' +
-      '<div class="insp-head" style="margin-top:14px"><span class="dot ' + esc(s.state) + '" style="margin-top:8px"></span><h2>' + esc(s.label || s.name) + (s.role ? ' <span style="color:var(--ink-2);font-weight:400">' + esc(s.role) + '</span>' : '') + '</h2></div>' +
-      '<div class="insp-state">' + esc(t('state.' + s.state) + (s.state_why ? ': ' + s.state_why : '')) + '</div>' +
+      '<div class="insp-head" style="margin-top:14px"><span class="dot ' + esc(st) + '" style="margin-top:8px"></span><h2>' + esc(s.label || s.name) + (s.role ? ' <span style="color:var(--ink-2);font-weight:400">' + esc(s.role) + '</span>' : '') + '</h2></div>' +
+      '<div class="insp-state' + (endedBadly ? ' ended-badly' : '') + '">' + (endedBadly ? WARN_IC : '') + '<span>' + esc(t('state.' + st) + (s.state_why ? ': ' + s.state_why : '')) + '</span>' + dismissBtn + '</div>' +
       (s.task ? '<div class="insp-task">' + esc(S.trace && S.traceFor === s.id && S.trace.task_full ? S.trace.task_full : s.task) + '</div>' : '') +
       '<dl class="facts">' + fact('insp.tool', s.tool + (s.client && s.client !== 'cli' ? ' (' + s.client + ')' : '')) + fact('insp.model', modelName(s.model), s.model) +
       fact('insp.user', s.user || '', s.account) + fact('insp.branch', s.branch && s.branch !== 'HEAD' ? s.branch : '') +
@@ -836,7 +896,7 @@
           onOpen: (id) => { setView('office'); select(id); },
         });
         if (!studio) $('studio').innerHTML = '<div class="empty" style="padding:40px">' + esc(t('studio.nogl')) + '</div>';
-        else if (S.data) studio.update(S.data);
+        else if (S.data) studio.update(studioData());
       } catch (e) { console.error(e); $('studio').innerHTML = '<div class="empty" style="padding:40px">' + esc(t('studio.nogl')) + '</div>'; }
       studioLoading = false;
     } else if (studio) { studio.dispose(); studio = null; $('studio').innerHTML = ''; }
@@ -924,6 +984,8 @@
   $('rooms').onclick = (e) => {
     if (e.target.closest('[data-help]')) { openHelp(); return; }
     if (e.target.closest('[data-clear]')) { S.q = ''; $('q').value = ''; S.tool = 'all'; renderChips(); renderRooms(); return; }
+    const dis = e.target.closest('[data-dismiss]');
+    if (dis) { dismissSession(dis.dataset.dismiss); return; }
     const more = e.target.closest('[data-more]');
     if (more) { toggleSet(S.openRooms, more.dataset.more); renderRooms(); return; }
     const k = e.target.closest('[data-kids]');
@@ -960,6 +1022,8 @@
   }
   $('side').onclick = (e) => {
     if (e.target.closest('#back')) { select(null); return; }
+    const dis = e.target.closest('[data-dismiss]');
+    if (dis) { dismissSession(dis.dataset.dismiss); return; }
     const tab = e.target.closest('[data-tab]');
     if (tab) { S.tab = tab.dataset.tab; renderSide(); }
   };

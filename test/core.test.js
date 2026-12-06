@@ -62,7 +62,8 @@ test('state rules', () => {
   assert.strictEqual(st({ last: now - 60 * 60e3, end: 'turn' }), 'done');
   assert.strictEqual(st({ last: now - 20 * 60e3 }), 'stalled');
   assert.strictEqual(st({ last: now - 5 * 3600e3, interactive: true }), 'done');
-  assert.strictEqual(st({ last: now - 5 * 3600e3 }), 'failed');
+  assert.strictEqual(st({ last: now - 2 * 3600e3 }), 'failed');
+  assert.strictEqual(st({ last: now - 5 * 3600e3 }), 'done'); // old failures age out (AO_FAILED_TTL_MIN)
   assert.strictEqual(st({ last: now - 10e3, runner: 'done' }), 'done');
 });
 

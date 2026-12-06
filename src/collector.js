@@ -1,7 +1,7 @@
 'use strict';
 // Runs every provider, puts their sessions in one shape, groups them by workspace and adds up usage.
 const { MIN, HOUR, DAY, vendorOf } = require('./util');
-const { deriveState, liftParents } = require('./state');
+const { deriveState, ageFailed, liftParents, markSuperseded, traceFailReason } = require('./state');
 const { resolveWorkspace } = require('./workspace');
 
 const PROVIDER_LOADERS = {
@@ -32,6 +32,7 @@ class Collector {
     }
     this.cache = null; this.cacheTs = 0; this.busy = false;
     this.byId = new Map();
+    this.failReasons = new Map(); // id -> { last, reason }
   }
 
   collect(nowOpt) {
@@ -72,7 +73,10 @@ class Collector {
       else if (s.parent) { s.parent_missing = s.parent; s.parent = null; }
     }
     // state: children first so parents can see them
-    for (const s of sessions) if (!s.state) deriveState(s, now);
+    for (const s of sessions) {
+      if (!s.state) deriveState(s, now);
+      else ageFailed(s, now);
+    }
     liftParents(byId);
     // workspace: a child without its own folder sits with its parent
     for (const s of sessions) if (!s.ws && s.cwd) s.ws = resolveWorkspace(s.cwd);
@@ -100,6 +104,34 @@ class Collector {
       s.workspace = s.ws ? s.ws.id : '';
       if (!s.branch && s.ws && s.cwd) s.branch = s.ws.branch || '';
       if (s.ws && s.cwd && s.ws.top && s.ws.top !== s.ws.path) s.worktree = s.ws.top;
+    }
+    markSuperseded(sessions);
+    // plain failure reason from the trace (cached per session last timestamp)
+    for (const id of [...this.failReasons.keys()]) if (!byId.has(id)) this.failReasons.delete(id);
+    for (const s of sessions) {
+      if (s.state !== 'failed') { this.failReasons.delete(s.id); continue; }
+      if (s.state_why !== 'last step is an error' && s.state_why !== 'runner reported failed') continue;
+      const c = this.failReasons.get(s.id);
+      let reason;
+      if (c && c.last === s.last) {
+        reason = c.reason;
+      } else {
+        reason = '';
+        const p = this.find(s.id);
+        if (p && p.available && p.available() && p.trace) {
+          try {
+            const tr = p.trace(s.id, 10);
+            if (s.state_why === 'last step is an error') {
+              reason = traceFailReason(tr);
+            } else if (tr && Array.isArray(tr.rows) && tr.rows.length) {
+              const lastRow = tr.rows[tr.rows.length - 1];
+              if (lastRow && (lastRow.err || lastRow.kind === 'err')) reason = traceFailReason({ rows: [lastRow] });
+            }
+          } catch (e) { /* keep current reason */ }
+        }
+        this.failReasons.set(s.id, { last: s.last, reason });
+      }
+      if (reason) s.state_why = reason;
     }
     // tree roll-ups (children before parents)
     const done = new Set();

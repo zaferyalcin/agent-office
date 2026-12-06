@@ -9,14 +9,31 @@
 //        'canceled' the person stopped it
 //        ''         anything else (mid-turn)
 //   runner: optional state reported by an external job runner ('done' | 'failed' | 'stalled' | 'running')
-const { SEC, MIN } = require('./util');
+const { SEC, MIN, short, firstLine } = require('./util');
 
 const abandonedAfter = () => (Number(process.env.AO_ABANDON_MIN) || 90) * MIN;
+const failedTtl = () => {
+  const n = Number(process.env.AO_FAILED_TTL_MIN);
+  return (n > 0 ? n : 180) * MIN;
+};
+
+// Failed sessions older than AO_FAILED_TTL_MIN age out to finished with ended_badly so old failures
+// do not keep a workspace red forever.
+function ageFailed(s, now) {
+  if (s.state !== 'failed') return;
+  const age = now - (s.last || s.started || 0);
+  if (age <= failedTtl()) return;
+  const abandoned = s.end !== 'error' && /abandoned|no final answer|without a final answer/i.test(String(s.state_why || ''));
+  s.state = 'done';
+  s.state_why = abandoned ? 'ended without a final answer' : 'ended with an error';
+  s.ended_badly = true;
+}
 
 function deriveState(s, now) {
   const age = now - (s.last || s.started || 0);
   const end = s.end || '';
   let state, why = '';
+  delete s.ended_badly;
   if (s.runner === 'failed') { state = 'failed'; why = 'runner reported failed'; }
   else if (s.runner === 'stalled') { state = 'stalled'; why = 'runner reported stalled'; }
   else if (s.runner === 'done') { state = 'done'; why = 'runner reported done'; }
@@ -34,6 +51,7 @@ function deriveState(s, now) {
   else if (s.interactive) { state = 'done'; why = 'inactive'; }
   else { state = 'failed'; why = 'abandoned without a final answer'; }
   s.state = state; s.state_why = why;
+  ageFailed(s, now);
 }
 
 // A parent that already answered but still has live children is waiting on them.
@@ -50,4 +68,75 @@ function liftParents(byId) {
   }
 }
 
-module.exports = { deriveState, liftParents };
+// Extracts a normalized markdown task file path from task text, or '' if none is present.
+function taskFilePath(text) {
+  const s = String(text || '');
+  let m = /[a-zA-Z]:[\\/][^"'<>|*?\r\n:]*?\.md\b/i.exec(s);
+  if (!m) {
+    m = /(?:^|[\s"'(`])((?:\.\.?[\\/]|[\\/]|[\w.-]+[\\/])[^\s"'<>|*?\r\n)]*?\.md)\b/i.exec(s);
+    if (m) m = [m[1]];
+  }
+  if (!m) return '';
+  return m[0].replace(/\\/g, '/').replace(/\/+/g, '/').trim().toLowerCase();
+}
+
+function normLabel(s) {
+  const lbl = String(s.label || '').trim().toLowerCase();
+  if (!lbl) return '';
+  if (!s.task && s.tool && lbl === String(s.tool).trim().toLowerCase()) return '';
+  return lbl;
+}
+
+// If a newer session in the same workspace with the same label or task file path finished
+// successfully later, mark the older failed one done with "replaced by a later run".
+function markSuperseded(sessions) {
+  const byLabel = new Map();
+  const byFile = new Map();
+  for (const s of sessions) {
+    if (s.state !== 'done' || s.ended_badly) continue;
+    if (s.end === 'canceled' || s.state_why === 'stopped' || s.state_why === 'canceled') continue;
+    const ws = s.workspace || (s.ws ? s.ws.id : '');
+    const ts = s.last || 0;
+    if (!ts) continue;
+    const lbl = normLabel(s);
+    if (ws && lbl) {
+      const k = ws + '\0' + lbl;
+      if (ts > (byLabel.get(k) || 0)) byLabel.set(k, ts);
+    }
+    const fp = taskFilePath(s.task);
+    if (fp) {
+      const k = ws + '\0' + fp;
+      if (ts > (byFile.get(k) || 0)) byFile.set(k, ts);
+    }
+  }
+  for (const s of sessions) {
+    if (s.state !== 'failed' && !(s.state === 'done' && s.ended_badly)) continue;
+    const ws = s.workspace || (s.ws ? s.ws.id : '');
+    const ts = s.last || 0;
+    const lbl = normLabel(s);
+    const fp = taskFilePath(s.task);
+    const newerLabel = !!(ws && lbl && (byLabel.get(ws + '\0' + lbl) || 0) > ts);
+    const newerFile = !!(fp && (byFile.get(ws + '\0' + fp) || 0) > ts);
+    if (newerLabel || newerFile) {
+      s.state = 'done';
+      s.state_why = 'replaced by a later run';
+      s.ended_badly = true;
+    }
+  }
+}
+
+// Plain failure reason from a session trace: "Last step failed: <tool> <short error>", or '' if unavailable.
+function traceFailReason(tr) {
+  if (!tr || !Array.isArray(tr.rows) || !tr.rows.length) return '';
+  let r = null;
+  for (let i = tr.rows.length - 1; i >= 0; i--) {
+    if (tr.rows[i] && (tr.rows[i].err || tr.rows[i].kind === 'err')) { r = tr.rows[i]; break; }
+  }
+  if (!r) return '';
+  const tool = r.tool && !/^(error|canceled)$/i.test(String(r.tool)) ? String(r.tool).trim() : '';
+  const err = short(firstLine(r.res || r.text || ''), 100);
+  if (!tool && !err) return '';
+  return 'Last step failed: ' + [tool, err].filter(Boolean).join(' ');
+}
+
+module.exports = { deriveState, ageFailed, liftParents, markSuperseded, taskFilePath, traceFailReason };

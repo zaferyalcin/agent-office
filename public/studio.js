@@ -980,10 +980,15 @@ export function mount(host, api) {
   }
   function signText(room) {
     const arr = room.arr.map((s) => (desks.get(s.id) || {}).s || s);
-    const work = arr.filter((s) => s.state === 'working').length, bad = arr.filter((s) => s.state === 'stalled' || s.state === 'failed').length;
+    const work = arr.filter((s) => s.state === 'working').length;
+    const stalled = arr.filter((s) => s.state === 'stalled').length;
+    const failed = arr.filter((s) => s.state === 'failed').length;
+    const bad = stalled + failed;
     room.el.classList.toggle('alarm', !!room.active && bad > 0);
     const h = '<b>' + esc(room.name) + '</b><span>' + (work ? '<i class="ok"></i>' + esc(api.t('room.working', { n: work })) : '') +
-      (bad ? '<i class="bad"></i>' + esc(api.t('room.stalled', { n: bad })) : '') + (!work && !bad ? esc(arr.length === 1 ? api.t('room.agent') : api.t('room.agents', { n: arr.length })) : '') + '</span>';
+      (stalled ? '<i class="bad"></i>' + esc(api.t('room.stalled', { n: stalled })) : '') +
+      (failed ? '<i class="bad"></i>' + esc(api.t('room.failed', { n: failed })) : '') +
+      (!work && !bad ? esc(arr.length === 1 ? api.t('room.agent') : api.t('room.agents', { n: arr.length })) : '') + '</span>';
     if (room.el._h !== h) { room.el.innerHTML = h; room.el._h = h; }
   }
 
