@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 
 const REPO = 'zaferyalcin/agent-office';
-const NPM_NAME = 'agentoffice';
+const NPM_NAME = '@zaferyalcin/agent-office';
 const EVERY = 12 * 3600e3;
 const FIRST_DELAY = 5000;
 const TIMEOUT = 6000;
@@ -69,7 +69,7 @@ class UpdateChecker {
       latest = String(gh.tag_name).replace(/^v/, '');
       url = typeof gh.html_url === 'string' && gh.html_url.startsWith('https://github.com/') ? gh.html_url : 'https://github.com/' + REPO + '/releases';
     } else {
-      const npm = await this.getJSON('https://registry.npmjs.org/' + NPM_NAME + '/latest');
+      const npm = await this.getJSON('https://registry.npmjs.org/' + NPM_NAME.replace('/', '%2F') + '/latest');
       if (npm && parseVersion(npm.version)) { latest = String(npm.version); url = 'https://github.com/' + REPO + '/releases'; }
     }
     this.checked = Date.now();

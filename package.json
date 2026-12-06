@@ -1,5 +1,5 @@
 {
-  "name": "agentoffice",
+  "name": "@zaferyalcin/agent-office",
   "version": "0.1.0",
   "description": "A local dashboard for the coding agents running on your computer: Claude Code, Codex, Gemini CLI and Antigravity.",
   "license": "MIT",
@@ -12,9 +12,9 @@
     "url": "https://github.com/zaferyalcin/agent-office/issues"
   },
   "bin": {
-    "agent-office": "bin/agent-office.js",
-    "agentoffice": "bin/agent-office.js"
+    "agent-office": "bin/agent-office.js"
   },
+  "publishConfig": { "access": "public" },
   "main": "src/collector.js",
   "files": ["bin", "src", "public", "README.md", "LICENSE"],
   "scripts": {

@@ -110,7 +110,7 @@ window.I18N = {
     'rep.emptyAgents': 'No agent usage recorded in the last 7 days.', 'rep.emptyQuota': 'No quota history recorded yet.',
     'rep.warnLine': 'Warning ({p}%)', 'rep.total': 'Total', 'rep.loading': 'Loading report…', 'rep.error': 'Could not load report data.',
     'help.more.h': 'Reports, alerts and quick start',
-    'help.more.p': 'Run Agent Office without installing via npx agentoffice. Turn on the bell button for desktop notifications when an agent stalls, waits, fails, or a limit drops low; open Reports for daily summaries and weekly charts; and open any agent\'s folder or terminal from its row or details.',
+    'help.more.p': 'Run Agent Office without installing via npx @zaferyalcin/agent-office. Turn on the bell button for desktop notifications when an agent stalls, waits, fails, or a limit drops low; open Reports for daily summaries and weekly charts; and open any agent\'s folder or terminal from its row or details.',
   },
   es: {
     'theme.label': 'Tema de día', 'theme.tip': 'Cambiar entre el tema de día y el de noche',
@@ -208,7 +208,7 @@ window.I18N = {
     'rep.emptyAgents': 'No se registró uso de agentes en los últimos 7 días.', 'rep.emptyQuota': 'Todavía no hay historial de cuotas.',
     'rep.warnLine': 'Aviso ({p}%)', 'rep.total': 'Total', 'rep.loading': 'Cargando informe…', 'rep.error': 'No se pudieron cargar los datos del informe.',
     'help.more.h': 'Informes, avisos e inicio rápido',
-    'help.more.p': 'Puedes ejecutar Agent Office sin instalarlo con npx agentoffice. Activa la campana para recibir notificaciones de escritorio cuando un agente se atasque, espere, falle o baje un límite; abre Informes para ver resúmenes diarios y gráficos semanales; y abre la carpeta o un terminal de cualquier agente desde su fila o detalles.',
+    'help.more.p': 'Puedes ejecutar Agent Office sin instalarlo con npx @zaferyalcin/agent-office. Activa la campana para recibir notificaciones de escritorio cuando un agente se atasque, espere, falle o baje un límite; abre Informes para ver resúmenes diarios y gráficos semanales; y abre la carpeta o un terminal de cualquier agente desde su fila o detalles.',
   },
   tr: {
     'theme.label': 'Gündüz teması', 'theme.tip': 'Gündüz ve gece temaları arasında geçiş yap',
@@ -306,7 +306,7 @@ window.I18N = {
     'rep.emptyAgents': 'Son 7 günde ajan kullanımı kaydedilmedi.', 'rep.emptyQuota': 'Henüz kota geçmişi kaydedilmedi.',
     'rep.warnLine': 'Uyarı (%{p})', 'rep.total': 'Toplam', 'rep.loading': 'Rapor yükleniyor…', 'rep.error': 'Rapor verileri yüklenemedi.',
     'help.more.h': 'Raporlar, uyarılar ve hızlı başlangıç',
-    'help.more.p': 'Agent Office\'i kurulum yapmadan npx agentoffice komutuyla çalıştırabilirsiniz. Bir ajan takıldığında, beklediğinde, hata verdiğinde veya limit düştüğünde masaüstü bildirimi almak için zil düğmesini açın; günlük özetler ve haftalık grafikler için Raporlar görünümünü kullanın; herhangi bir ajanın satırından veya ayrıntılarından klasörünü ya da terminalini doğrudan açın.',
+    'help.more.p': 'Agent Office\'i kurulum yapmadan npx @zaferyalcin/agent-office komutuyla çalıştırabilirsiniz. Bir ajan takıldığında, beklediğinde, hata verdiğinde veya limit düştüğünde masaüstü bildirimi almak için zil düğmesini açın; günlük özetler ve haftalık grafikler için Raporlar görünümünü kullanın; herhangi bir ajanın satırından veya ayrıntılarından klasörünü ya da terminalini doğrudan açın.',
   },
   ja: {
     'theme.label': '昼のテーマ', 'theme.tip': '昼と夜のテーマを切り替えます',
@@ -404,7 +404,7 @@ window.I18N = {
     'rep.emptyAgents': '過去 7 日間のエージェント使用記録はありません。', 'rep.emptyQuota': 'まだ上限の履歴がありません。',
     'rep.warnLine': '警告 ({p}%)', 'rep.total': '合計', 'rep.loading': 'レポートを読み込み中…', 'rep.error': 'レポートデータを読み込めませんでした。',
     'help.more.h': 'レポート・通知・クイックスタート',
-    'help.more.p': 'npx agentoffice を使えばインストールせずにすぐ起動できます。ベルボタンをオンにすると、エージェントの停滞・待機・失敗や上限低下をデスクトップ通知で知らせます。レポートでは日次サマリーと週間グラフを確認でき、各エージェントの行や詳細からフォルダやターミナルを直接開けます。',
+    'help.more.p': 'npx @zaferyalcin/agent-office を使えばインストールせずにすぐ起動できます。ベルボタンをオンにすると、エージェントの停滞・待機・失敗や上限低下をデスクトップ通知で知らせます。レポートでは日次サマリーと週間グラフを確認でき、各エージェントの行や詳細からフォルダやターミナルを直接開けます。',
   },
   ko: {
     'theme.label': '주간 테마', 'theme.tip': '주간 테마와 야간 테마를 전환합니다',
@@ -502,7 +502,7 @@ window.I18N = {
     'rep.emptyAgents': '최근 7일간 기록된 에이전트 사용량이 없습니다.', 'rep.emptyQuota': '아직 기록된 한도 이력이 없습니다.',
     'rep.warnLine': '경고 ({p}%)', 'rep.total': '합계', 'rep.loading': '리포트 불러오는 중…', 'rep.error': '리포트 데이터를 불러오지 못했습니다.',
     'help.more.h': '리포트, 알림 및 빠른 시작',
-    'help.more.p': 'npx agentoffice 명령으로 설치 없이 바로 실행할 수 있습니다. 종 버튼을 켜면 에이전트가 멈추거나 대기·실패하거나 한도가 낮아질 때 데스크톱 알림을 받습니다. 리포트 보기에서 일간 요약과 주간 차트를 확인하고, 각 에이전트 행이나 상세 패널에서 폴더와 터미널을 바로 열 수 있습니다.',
+    'help.more.p': 'npx @zaferyalcin/agent-office 명령으로 설치 없이 바로 실행할 수 있습니다. 종 버튼을 켜면 에이전트가 멈추거나 대기·실패하거나 한도가 낮아질 때 데스크톱 알림을 받습니다. 리포트 보기에서 일간 요약과 주간 차트를 확인하고, 각 에이전트 행이나 상세 패널에서 폴더와 터미널을 바로 열 수 있습니다.',
   },
   zh: {
     'theme.label': '日间主题', 'theme.tip': '在日间和夜间主题之间切换',
@@ -604,7 +604,7 @@ window.I18N = {
     'rep.emptyAgents': '最近 7 天没有代理使用记录。', 'rep.emptyQuota': '尚无限额历史记录。',
     'rep.warnLine': '预警 ({p}%)', 'rep.total': '总计', 'rep.loading': '正在加载报告…', 'rep.error': '无法加载报告数据。',
     'help.more.h': '报告、提醒与快速启动',
-    'help.more.p': '无需安装，直接运行 npx agentoffice 即可启动。打开铃铛按钮可在代理停滞、等待、失败或限额偏低时收到桌面通知；在报告视图中查看每日摘要与每周图表；还可从任意代理的行或详情面板直接打开其文件夹或终端。',
+    'help.more.p': '无需安装，直接运行 npx @zaferyalcin/agent-office 即可启动。打开铃铛按钮可在代理停滞、等待、失败或限额偏低时收到桌面通知；在报告视图中查看每日摘要与每周图表；还可从任意代理的行或详情面板直接打开其文件夹或终端。',
   },
   de: {
     'theme.label': 'Tag-Design', 'theme.tip': 'Zwischen Tag- und Nacht-Design wechseln',
@@ -706,7 +706,7 @@ window.I18N = {
     'rep.emptyAgents': 'In den letzten 7 Tagen wurde keine Agentennutzung aufgezeichnet.', 'rep.emptyQuota': 'Noch kein Kontingentverlauf aufgezeichnet.',
     'rep.warnLine': 'Warnung ({p} %)', 'rep.total': 'Gesamt', 'rep.loading': 'Bericht wird geladen…', 'rep.error': 'Berichtsdaten konnten nicht geladen werden.',
     'help.more.h': 'Berichte, Hinweise und Schnellstart',
-    'help.more.p': 'Starte Agent Office ohne Installation über npx agentoffice. Schalte die Glocke ein, um Desktop-Benachrichtigungen zu erhalten, wenn ein Agent hängt, wartet, fehlschlägt oder ein Limit knapp wird; öffne Berichte für Tagesübersichten und Wochendiagramme; und öffne den Ordner oder ein Terminal jedes Agenten direkt aus seiner Zeile oder den Details.',
+    'help.more.p': 'Starte Agent Office ohne Installation über npx @zaferyalcin/agent-office. Schalte die Glocke ein, um Desktop-Benachrichtigungen zu erhalten, wenn ein Agent hängt, wartet, fehlschlägt oder ein Limit knapp wird; öffne Berichte für Tagesübersichten und Wochendiagramme; und öffne den Ordner oder ein Terminal jedes Agenten direkt aus seiner Zeile oder den Details.',
   },
   fr: {
     'theme.label': 'Thème jour', 'theme.tip': 'Basculer entre les thèmes jour et nuit',
@@ -808,7 +808,7 @@ window.I18N = {
     'rep.emptyAgents': 'Aucune utilisation d’agent enregistrée ces 7 derniers jours.', 'rep.emptyQuota': 'Aucun historique de quota enregistré pour le moment.',
     'rep.warnLine': 'Alerte ({p} %)', 'rep.total': 'Total', 'rep.loading': 'Chargement du rapport…', 'rep.error': 'Impossible de charger les données du rapport.',
     'help.more.h': 'Rapports, alertes et démarrage rapide',
-    'help.more.p': 'Lancez Agent Office sans installation avec npx agentoffice. Activez la cloche pour recevoir des notifications de bureau lorsqu’un agent se bloque, attend, échoue ou qu’une limite devient basse ; ouvrez Rapports pour les résumés quotidiens et graphiques hebdomadaires ; et ouvrez le dossier ou un terminal d’un agent depuis sa ligne ou ses détails.',
+    'help.more.p': 'Lancez Agent Office sans installation avec npx @zaferyalcin/agent-office. Activez la cloche pour recevoir des notifications de bureau lorsqu’un agent se bloque, attend, échoue ou qu’une limite devient basse ; ouvrez Rapports pour les résumés quotidiens et graphiques hebdomadaires ; et ouvrez le dossier ou un terminal d’un agent depuis sa ligne ou ses détails.',
   },
   pt: {
     'theme.label': 'Tema diurno', 'theme.tip': 'Alternar entre os temas diurno e noturno',
@@ -910,7 +910,7 @@ window.I18N = {
     'rep.emptyAgents': 'Nenhum uso de agentes registrado nos últimos 7 dias.', 'rep.emptyQuota': 'Nenhum histórico de cota registrado ainda.',
     'rep.warnLine': 'Alerta ({p}%)', 'rep.total': 'Total', 'rep.loading': 'Carregando relatório…', 'rep.error': 'Não foi possível carregar os dados do relatório.',
     'help.more.h': 'Relatórios, alertas e início rápido',
-    'help.more.p': 'Execute o Agent Office sem instalar usando npx agentoffice. Ative o sino para receber notificações na área de trabalho quando um agente travar, aguardar, falhar ou um limite ficar baixo; abra Relatórios para resumos diários e gráficos semanais; e abra a pasta ou o terminal de qualquer agente direto na linha ou nos detalhes.',
+    'help.more.p': 'Execute o Agent Office sem instalar usando npx @zaferyalcin/agent-office. Ative o sino para receber notificações na área de trabalho quando um agente travar, aguardar, falhar ou um limite ficar baixo; abra Relatórios para resumos diários e gráficos semanais; e abra a pasta ou o terminal de qualquer agente direto na linha ou nos detalhes.',
   },
   ru: {
     'theme.label': 'Дневная тема', 'theme.tip': 'Переключить дневную и ночную темы',
@@ -1012,7 +1012,7 @@ window.I18N = {
     'rep.emptyAgents': 'За последние 7 дней активность агентов не зафиксирована.', 'rep.emptyQuota': 'История квот пока не записана.',
     'rep.warnLine': 'Порог ({p}%)', 'rep.total': 'Всего', 'rep.loading': 'Загрузка отчёта…', 'rep.error': 'Не удалось загрузить данные отчёта.',
     'help.more.h': 'Отчёты, уведомления и быстрый запуск',
-    'help.more.p': 'Запускайте Agent Office без установки командой npx agentoffice. Включите колокольчик для системных уведомлений, когда агент завис, ждёт, завершился с ошибкой или лимит на исходе; откройте «Отчёты» для дневных сводок и недельных графиков; и открывайте папку или терминал любого агента прямо из строки или панели подробностей.',
+    'help.more.p': 'Запускайте Agent Office без установки командой npx @zaferyalcin/agent-office. Включите колокольчик для системных уведомлений, когда агент завис, ждёт, завершился с ошибкой или лимит на исходе; откройте «Отчёты» для дневных сводок и недельных графиков; и открывайте папку или терминал любого агента прямо из строки или панели подробностей.',
   },
   ar: {
     'theme.label': 'المظهر النهاري', 'theme.tip': 'التبديل بين المظهرين النهاري والليلي',
@@ -1114,6 +1114,6 @@ window.I18N = {
     'rep.emptyAgents': 'لم يُسجّل أي استخدام للوكلاء في آخر 7 أيام.', 'rep.emptyQuota': 'لا يوجد سجل للحدود بعد.',
     'rep.warnLine': 'تحذير ({p}%)', 'rep.total': 'الإجمالي', 'rep.loading': 'جارٍ تحميل التقرير…', 'rep.error': 'تعذّر تحميل بيانات التقرير.',
     'help.more.h': 'التقارير والتنبيهات والبدء السريع',
-    'help.more.p': 'يمكنك تشغيل Agent Office دون تثبيت عبر npx agentoffice. فعّل زر الجرس لتلقي إشعارات سطح المكتب عندما يتوقف وكيل أو ينتظر أو يفشل أو ينخفض حد الاستخدام، وافتح التقارير للملخصات اليومية والرسوم الأسبوعية، وافتح مجلد أي وكيل أو طرفيته مباشرة من صفّه أو تفاصيله.',
+    'help.more.p': 'يمكنك تشغيل Agent Office دون تثبيت عبر npx @zaferyalcin/agent-office. فعّل زر الجرس لتلقي إشعارات سطح المكتب عندما يتوقف وكيل أو ينتظر أو يفشل أو ينخفض حد الاستخدام، وافتح التقارير للملخصات اليومية والرسوم الأسبوعية، وافتح مجلد أي وكيل أو طرفيته مباشرة من صفّه أو تفاصيله.',
   },
 };

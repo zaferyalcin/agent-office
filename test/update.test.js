@@ -56,7 +56,7 @@ test('pre-releases and odd URLs are ignored; npm is the fallback', async () => {
   const info = await u.check();
   assert.strictEqual(info.latest, '0.2.0');
   assert.strictEqual(calls.length, 2);
-  assert.match(calls[1], /registry\.npmjs\.org\/agentoffice\/latest/);
+  assert.match(calls[1], /registry\.npmjs\.org\/@zaferyalcin%2Fagent-office\/latest/);
 
   const odd = new UpdateChecker({ current: '0.1.0', fetch: reply(200, { tag_name: 'v0.5.0', html_url: 'https://evil.example/x' }) });
   assert.strictEqual((await odd.check()).url, 'https://github.com/zaferyalcin/agent-office/releases');

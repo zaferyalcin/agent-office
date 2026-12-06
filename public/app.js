@@ -1183,7 +1183,7 @@
     let hidden = '';
     try { hidden = localStorage.getItem('ao.updateDismiss') || ''; } catch (e) { /* ignore */ }
     if (!u || !u.latest || hidden === u.latest) { el.hidden = true; return; }
-    const cmd = u.how === 'git' ? 'git pull' : 'npx agentoffice@latest';
+    const cmd = u.how === 'git' ? 'git pull' : 'npx @zaferyalcin/agent-office@latest';
     const url = typeof u.url === 'string' && /^https:\/\/github\.com\//.test(u.url) ? u.url : '';
     const html = '<span class="ub-text">' + esc(t('update.available', { v: u.latest, cur: u.current })) +
       ' <span class="ub-how">' + esc(t('update.how')) + ' <code>' + esc(cmd) + '</code></span>' +
