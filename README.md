@@ -1,10 +1,12 @@
-# Agent Office
+﻿# Agent Office
 
 A local, read-only dashboard that shows every coding agent running on your computer (Claude Code, Codex, Gemini CLI and Antigravity), what each one is doing, and how much of your plan's limits is left.
 
 ![Office view: workspaces, topology, usage and limits](docs/screenshot-office.png)
 
 ![Studio view: the same agents in a small 3D office](docs/screenshot-studio.png)
+
+![Reports: daily summary and weekly charts](docs/screenshot-reports.png)
 
 A short demo video is at [`docs/demo.mp4`](docs/demo.mp4).
 
@@ -93,7 +95,7 @@ The theme follows your system setting until you pick one with the theme button; 
 
 **11 languages**
 
-English, Español, Türkçe, 日本語, 한국어, 中文, Deutsch, Français, Português, Русский and العربية (with a right-to-left layout). Dates, times and reset times use the selected language's format.
+English, EspaÃ±ol, TÃ¼rkÃ§e, æ—¥æœ¬èª, í•œêµ­ì–´, ä¸­æ–‡, Deutsch, FranÃ§ais, PortuguÃªs, Ğ ÑƒÑÑĞºĞ¸Ğ¹ and Ø§Ù„Ø¹Ø±Ø¨ÙŠØ© (with a right-to-left layout). Dates, times and reset times use the selected language's format.
 
 **Keyboard shortcuts**
 
