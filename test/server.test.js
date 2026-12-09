@@ -51,6 +51,7 @@ test('HTTP server serves UI, API state, security guards and trace 404s', async (
       antigravity: { brain: emptyDir, runs: '', quota: false },
       codex: { home: emptyDir },
       'gemini-cli': { root: emptyDir },
+      'claude-remote': { logs: emptyDir, data: emptyDir },
     },
   }));
 
@@ -99,7 +100,7 @@ test('HTTP server serves UI, API state, security guards and trace 404s', async (
       assert.ok(data.now > 0);
       assert.strictEqual(typeof data.version, 'number');
       assert.ok(Array.isArray(data.providers));
-      assert.strictEqual(data.providers.length, 4);
+      assert.strictEqual(data.providers.length, 5);
       assert.deepStrictEqual(data.sessions, []);
       assert.deepStrictEqual(data.workspaces, []);
       assert.ok(data.usage && typeof data.usage === 'object');
@@ -187,6 +188,7 @@ test('serve() supports ephemeral port 0 (number and string) over AO_PORT and cfg
       antigravity: { enabled: false },
       codex: { enabled: false },
       'gemini-cli': { enabled: false },
+      'claude-remote': { enabled: false },
     },
   }));
 
@@ -241,6 +243,7 @@ test('GET /api/trace/ag:<unknown> returns 404 without invoking agy usage when An
       'claude-code': { enabled: false },
       codex: { enabled: false },
       'gemini-cli': { enabled: false },
+      'claude-remote': { enabled: false },
       antigravity: { brain: missingBrain, runs: '' },
     },
   }));
@@ -312,6 +315,7 @@ test('HTTP /api/history, /api/report and /api/open guards, cwd resolution and pl
       antigravity: { enabled: false },
       codex: { enabled: false },
       'gemini-cli': { enabled: false },
+      'claude-remote': { enabled: false },
     },
   }));
 
@@ -450,6 +454,7 @@ test('POST /api/open returns 403 disabled when allow_open:false and spawns nothi
       antigravity: { enabled: false },
       codex: { enabled: false },
       'gemini-cli': { enabled: false },
+      'claude-remote': { enabled: false },
     },
   }));
   const spawns = [];

@@ -10,6 +10,7 @@ const PROVIDER_LOADERS = {
   antigravity: () => require('./providers/antigravity'),
   codex: () => require('./providers/codex'),
   'gemini-cli': () => require('./providers/gemini-cli'),
+  'claude-remote': () => require('./providers/claude-remote'),
 };
 const VENDOR_LABEL = { anthropic: 'Claude', openai: 'GPT', google: 'Gemini', xai: 'Grok', mistral: 'Mistral', deepseek: 'DeepSeek', qwen: 'Qwen', meta: 'Llama', other: 'Other models' };
 const USAGE_WINDOW = 8 * DAY;

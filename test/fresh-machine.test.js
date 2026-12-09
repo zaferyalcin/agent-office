@@ -10,7 +10,7 @@ const ENV_KEYS = [
   'HOME', 'USERPROFILE',
   'CLAUDE_CONFIG_DIR', 'CODEX_HOME',
   'AGY_BRAIN', 'AGY_OUT', 'AO_AGY_RUNS', 'AGY_NO_USAGE',
-  'AO_CLAUDE_QUOTA',
+  'AO_CLAUDE_QUOTA', 'AO_CLAUDE_APP_LOGS',
 ];
 
 const SRC_MODULES = [
@@ -21,6 +21,7 @@ const SRC_MODULES = [
   '../src/providers/claude-code',
   '../src/providers/codex',
   '../src/providers/gemini-cli',
+  '../src/providers/claude-remote',
 ];
 
 function clearSrcCache() {
@@ -67,7 +68,7 @@ test('fresh machine with no tools installed returns zero sessions without throwi
       assert.strictEqual(state.totals.sessions, 0);
       assert.strictEqual(state.totals.working, 0);
 
-      assert.ok(Array.isArray(state.providers) && state.providers.length === 4);
+      assert.ok(Array.isArray(state.providers) && state.providers.length === 5);
       for (const p of state.providers) {
         assert.ok(
           p.available === false || (typeof p.error === 'string' && p.error.length > 0),

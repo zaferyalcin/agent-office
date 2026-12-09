@@ -1,0 +1,55 @@
+'use strict';
+// Claude cloud sessions seen through the desktop app's logs. Run with: node --test test/
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const ClaudeRemote = require('../src/providers/claude-remote');
+
+const pad = (n) => String(n).padStart(2, '0');
+const localStamp = (d) => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+const utcStamp = (d) => d.getUTCFullYear() + '/' + pad(d.getUTCMonth() + 1) + '/' + pad(d.getUTCDate()) + ' ' + pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes()) + ':' + pad(d.getUTCSeconds());
+
+test('cloud sessions are read from the desktop app logs and get their granted folder', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-remote-'));
+  const logs = path.join(root, 'logs'), data = path.join(root, 'data');
+  fs.mkdirSync(logs); fs.mkdirSync(path.join(data, 'local-agent-mode-sessions', 'a', 'b'), { recursive: true });
+  const now = Date.now();
+  const t1 = new Date(now - 30 * 1000), t2 = new Date(now - 20 * 1000), old = new Date(now - 40 * 60 * 1000);
+  fs.writeFileSync(path.join(logs, 'main.log'),
+    localStamp(t1) + ' [info] [remote-bash] vmUser=rcw-016abcdefg mounts=videos:rw+hide cmdLen=10\n' +
+    localStamp(t1) + ' [info] something else\n' +
+    localStamp(old) + ' [info] [remote-bash] vmUser=rcw-016oldsession mounts=docs:rw cmdLen=5\n');
+  // the same command again in the VM log (UTC) is not counted twice; a later one is
+  fs.writeFileSync(path.join(logs, 'coworkd.log'),
+    utcStamp(t1) + ' [process:oneshot-1] spawn: name=rcw-016abcdefg cmd=bash argc=2\n' +
+    utcStamp(t2) + ' [process:oneshot-2] spawn: name=rcw-016abcdefg cmd=bash argc=2\n');
+  fs.writeFileSync(path.join(data, 'claude_desktop_config.json'),
+    JSON.stringify({ preferences: { remoteSessionFolderGrants: { session_016AbcDefG: ['/work/videos'] } } }));
+  fs.writeFileSync(path.join(data, 'local-agent-mode-sessions', 'a', 'b', 'remote-session-spaces.json'),
+    JSON.stringify({ entries: [{ sessionId: 'session_016OldSession', folders: ['/work/docs'] }] }));
+
+  const p = new ClaudeRemote({ logs: [logs], data: [data] });
+  assert.ok(p.available());
+  const list = p.scan(now, 8 * 24 * 3600 * 1000);
+  const live = list.find((s) => s.id === 'cr:016abcdefg');
+  const done = list.find((s) => s.id === 'cr:016oldsession');
+  assert.ok(live && done);
+  assert.strictEqual(live.cwd, '/work/videos');
+  assert.strictEqual(live.steps, 2);
+  assert.strictEqual(live.end, '');
+  assert.strictEqual(done.cwd, '/work/docs');
+  assert.strictEqual(done.end, 'turn');
+
+  // appended lines are picked up on the next scan
+  fs.appendFileSync(path.join(logs, 'main.log'), localStamp(new Date(now - 5000)) + ' [info] [remote-bash] vmUser=rcw-016abcdefg mounts=videos:rw cmdLen=7\n');
+  const again = p.scan(now, 8 * 24 * 3600 * 1000).find((s) => s.id === 'cr:016abcdefg');
+  assert.strictEqual(again.steps, 3);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('no desktop app logs means the provider is not available', () => {
+  const p = new ClaudeRemote({ logs: [path.join(os.tmpdir(), 'ao-none-' + Date.now())], data: [] });
+  assert.strictEqual(p.available(), false);
+});

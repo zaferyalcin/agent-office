@@ -62,6 +62,7 @@ function makeCollectorWith(sessions, traces) {
       antigravity: { enabled: false },
       codex: { enabled: false },
       'gemini-cli': { enabled: false },
+      'claude-remote': { enabled: false },
     },
   });
   col.providers.push({

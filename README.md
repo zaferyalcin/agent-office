@@ -137,6 +137,9 @@ Agent Office looks for each tool under your home folder: `~` below means `C:\Use
 | Codex | `~/.codex/sessions/YYYY/MM/DD/*.jsonl` | `CODEX_HOME` env var, or `providers.codex.home` |
 | Gemini CLI | `~/.gemini/tmp/<project>/chats/*.json`, project folder from `~/.gemini/tmp/<project>/.project_root` | `providers.gemini-cli.root` |
 | Antigravity | `~/.gemini/antigravity-cli/brain/<conversation>/.system_generated/logs/transcript.jsonl`, plus `subagents/` and `messages/` next to it | `AGY_BRAIN` env var, or `providers.antigravity.brain` |
+| Claude (cloud) | Claude desktop app logs (`main.log`, `coworkd.log`) and the folders granted to each session (`claude_desktop_config.json`, `local-agent-mode-sessions/**/remote-session-spaces.json`) | `AO_CLAUDE_APP_LOGS` env var, or `providers.claude-remote.logs` / `.data` |
+
+**Claude (cloud)** covers Claude sessions that think in the cloud but run their commands on this computer through the Claude desktop app: Claude project threads and coordinators, and Cowork tasks. They keep no transcript on disk, so Agent Office only sees when they run commands and in which folder. They show up with the folder they work in, a command count and a working / idle / done state, but no tokens, model or task text. Desktop app logs live in `%LOCALAPPDATA%\Claude\Logs` (Windows), `~/Library/Logs/Claude` (macOS) or `~/.config/Claude/logs` (Linux).
 
 On Windows the defaults are therefore `C:\Users\<you>\.claude\projects`, `C:\Users\<you>\.codex\sessions`, `C:\Users\<you>\.gemini\tmp` and `C:\Users\<you>\.gemini\antigravity-cli\brain`.
 
@@ -289,9 +292,11 @@ A config file that exists but is not valid JSON stops the program with an error 
 | `history_file` | `~/.config/agent-office/quota-history.json` | Custom path for persisted 8-day quota history JSON. |
 | `quota_warn_pct` | `10` | Percentage threshold below which a quota window is flagged as `low`. |
 | `update_check` | `true` | `false` stops the check for new versions. Same as `AO_NO_UPDATE_CHECK=1`. Always off in `--demo` mode. |
-| `providers.<id>.enabled` | `true` | `false` turns that tool's reader off completely. Ids: `claude-code`, `codex`, `gemini-cli`, `antigravity`. |
+| `providers.<id>.enabled` | `true` | `false` turns that tool's reader off completely. Ids: `claude-code`, `claude-remote`, `codex`, `gemini-cli`, `antigravity`. |
 | `providers.claude-code.root` | `~/.claude/projects` | Folder with Claude Code's project logs. |
 | `providers.claude-code.quota` | `"off"` | `"oauth"` turns on the Claude usage check (both windows with reset times). Same as `AO_CLAUDE_QUOTA=oauth`. |
+| `providers.claude-remote.logs` | the Claude desktop app's log folder | Folder (or list of folders) with the desktop app's `main.log` and `coworkd.log`. |
+| `providers.claude-remote.data` | the Claude desktop app's data folder | Folder (or list) with `claude_desktop_config.json` and `local-agent-mode-sessions/`, used to name each session's folder. |
 | `providers.codex.home` | `$CODEX_HOME` or `~/.codex` | Codex home folder; sessions are read from its `sessions/` subfolder. |
 | `providers.gemini-cli.root` | `~/.gemini/tmp` | Gemini CLI's per-project folder. |
 | `providers.antigravity.brain` | `$AGY_BRAIN` or `~/.gemini/antigravity-cli/brain` | Antigravity's conversation folder. |
@@ -421,6 +426,7 @@ src/workspace.js           folder -> git repository / worktree / branch, and fol
 src/util.js                incremental JSONL reader, token samples, vendor detection, file helpers
 src/providers/
   claude-code.js           Claude Code reader and the optional usage check
+  claude-remote.js         Claude cloud sessions (project threads, Cowork) from the desktop app's logs
   codex.js                 Codex reader
   gemini-cli.js            Gemini CLI reader
   antigravity.js           Antigravity adapter onto the shared session shape

@@ -7,6 +7,7 @@
   "update_check": true,
   "providers": {
     "claude-code": { "enabled": true, "quota": "off" },
+    "claude-remote": { "enabled": true },
     "codex": { "enabled": true },
     "gemini-cli": { "enabled": true },
     "antigravity": { "enabled": true, "runs": "" }
