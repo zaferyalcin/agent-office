@@ -9,15 +9,28 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same branch replaces a run still waiting for runners, so quick
+# successive pushes do not pile up macOS jobs that GitHub may not be able to start.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     name: ${{ matrix.os }} / Node ${{ matrix.node }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         node: [18, 20, 22, 24]
+        # macOS runners are scarce: test the oldest and newest supported Node there
+        exclude:
+          - os: macos-latest
+            node: 20
+          - os: macos-latest
+            node: 22
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
