@@ -147,7 +147,7 @@ What is shown for each tool:
 
 | | Claude Code | Codex | Gemini CLI | Antigravity |
 |---|---|---|---|---|
-| Sessions | Yes, with folder and git branch from the log | Yes, with folder and git branch from the log | Yes, folder from `.project_root` | Yes; the folder is inferred from the paths the agent touched |
+| Sessions | Yes, with folder and git branch from the log | Yes, with folder and git branch from the log | Yes, folder from `.project_root` | Yes; the folder comes from agy's conversation index (`conversation_summaries.db`, read with Node's built-in SQLite on Node 22.5 or newer), else it is inferred from the paths the agent touched |
 | Subagents | Yes (`subagents/`) | Yes (sessions with a parent thread) | No | Yes, including subagents of subagents and the messages between them |
 | Tokens | Input, cache writes, cache reads and output per model | Input, cached input and output | Input, cached input, output and thinking tokens | Input, cache reads and output per step |
 | Signed-in account | `~/.claude.json` (display name) | `~/.codex/auth.json` (email from the sign-in token, or "API key") | `~/.gemini/google_accounts.json` | `~/.gemini/google_accounts.json` |

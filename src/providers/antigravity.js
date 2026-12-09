@@ -3,6 +3,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const url = require('url');
 const core = require('./antigravity-core');
 const { MIN, DAY, Samples, readJSONFile, statOrNull, tailText } = require('../util');
 const { guessDir } = require('../workspace');
@@ -83,7 +84,37 @@ class Antigravity {
     this.samples.set(id, { version: tr.version, samples: s });
     return s;
   }
+  // agy's own conversation index (conversation_summaries.db) records each conversation's workspace,
+  // subagents included. Read with Node's built-in SQLite when this Node has it; re-read when it changes.
+  workspaces(now) {
+    const w = this.ws || (this.ws = { at: 0, sig: '', byId: new Map(), off: false });
+    if (w.off || now - w.at < 5000) return w.byId;
+    w.at = now;
+    const file = path.join(path.dirname(this.col.cfg.brain), 'conversation_summaries.db');
+    const st = statOrNull(file), wal = statOrNull(file + '-wal');
+    if (!st) return w.byId;
+    const sig = st.mtimeMs + ':' + st.size + ':' + (wal ? wal.mtimeMs + ':' + wal.size : '');
+    if (sig === w.sig) return w.byId;
+    let sqlite;
+    try { sqlite = require('node:sqlite'); } catch (e) { w.off = true; return w.byId; }
+    let db;
+    try {
+      db = new sqlite.DatabaseSync(file, { readOnly: true });
+      const byId = new Map();
+      for (const r of db.prepare('SELECT conversation_id AS id, workspace_uris AS uris FROM conversation_summaries').all()) {
+        let list; try { list = JSON.parse(r.uris); } catch (e) { list = null; }
+        const uri = Array.isArray(list) ? list.find((u) => typeof u === 'string' && u.startsWith('file:')) : null;
+        if (!uri) continue;
+        try { byId.set(r.id, url.fileURLToPath(uri)); } catch (e) { /* not a local path */ }
+      }
+      w.byId = byId; w.sig = sig;
+    } catch (e) { /* locked or unreadable right now: keep the last index, try again later */ }
+    finally { try { db && db.close(); } catch (e) { /* ignore */ } }
+    return w.byId;
+  }
   dirFor(id, tr) {
+    const known = this.workspaces(Date.now()).get(id);
+    if (known) return known;
     if (!tr) return '';
     const c = this.dirs.get(id);
     if (c && c.version === tr.version && c.dir) return c.dir;

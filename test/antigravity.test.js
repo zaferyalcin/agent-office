@@ -213,3 +213,22 @@ test('unavailable Antigravity never invokes usageCmd on trace(), expand() or col
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test("Antigravity takes each conversation's folder from agy's own conversation index", (t) => {
+  let sqlite;
+  try { sqlite = require('node:sqlite'); } catch (e) { t.skip('node:sqlite is not available in this Node version'); return; }
+  const fs = require('fs'), os = require('os'), path = require('path'), url = require('url');
+  const Antigravity = require('../src/providers/antigravity');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-agyws-'));
+  const brain = path.join(root, 'brain'); fs.mkdirSync(brain);
+  const work = path.join(root, 'work', 'episode 1');
+  const db = new sqlite.DatabaseSync(path.join(root, 'conversation_summaries.db'));
+  db.exec('CREATE TABLE conversation_summaries (conversation_id text, workspace_uris text)');
+  db.prepare('INSERT INTO conversation_summaries VALUES (?, ?)').run('conv-1', JSON.stringify([url.pathToFileURL(work).href]));
+  db.prepare('INSERT INTO conversation_summaries VALUES (?, ?)').run('conv-2', '[]');
+  db.close();
+  const a = new Antigravity({ brain, runs: '', quota: false });
+  assert.strictEqual(a.dirFor('conv-1', null), work);
+  assert.strictEqual(a.dirFor('conv-2', null), '');
+  fs.rmSync(root, { recursive: true, force: true });
+});

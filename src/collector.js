@@ -97,6 +97,12 @@ class Collector {
       for (let k = 0; p && !p.ws && k < 20; k++) p = p.parent && byId.get(p.parent);
       s.ws = p && p.ws ? p.ws : null;
     }
+    // a session that never named a folder sits where its subagents work
+    for (const s of sessions) {
+      if (s.ws || !s.children.length) continue;
+      const c = s.children.map((id) => byId.get(id)).find((x) => x && x.ws);
+      if (c) s.ws = c.ws;
+    }
     if (!this.demo) mergeLooseFolders(sessions);
     const usage = this.usage(sessions, now);
     // per-session extras computed from token samples, then drop the samples from the payload
