@@ -550,6 +550,7 @@ label.tog { display: inline-flex; gap: 6px; align-items: center; color: var(--in
 
 .quota h3 { margin: 0; font: 650 var(--fs-3) var(--display); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .quota .src { color: var(--ink-3); font-size: var(--fs-1); margin: 2px 0 var(--sp-3); }
+.quota .acct { color: var(--ink-2); font-size: var(--fs-1); font-weight: 550; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card.quota.stale { border-color: var(--stalled-line); }
 .quota .stale-age { color: var(--stalled); font-weight: 550; }
 .win { display: grid; grid-template-columns: 112px 1fr; gap: 3px 12px; padding: var(--sp-2) 0; border-top: 1px solid var(--line-soft); }

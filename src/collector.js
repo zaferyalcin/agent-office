@@ -81,6 +81,8 @@ class Collector {
       if (s.parent && byId.has(s.parent)) byId.get(s.parent).children.push(s.id);
       else if (s.parent) { s.parent_missing = s.parent; s.parent = null; }
     }
+    // folders are re-checked on every collect (cached a few seconds), so a removed folder shows up quickly
+    for (const s of sessions) if (s.cwd && !this.demo) s.folder_missing = !this.folderExists(s.cwd, now);
     // state: children first so parents can see them
     for (const s of sessions) {
       if (!s.state) deriveState(s, now);
@@ -182,6 +184,17 @@ class Collector {
     this.byId = byId;
     this.cache = state; this.cacheTs = now;
     return state;
+  }
+
+  folderExists(dir, now) {
+    if (!this.folders) this.folders = new Map();
+    const c = this.folders.get(dir);
+    if (c && now - c.at < 10e3 && now >= c.at) return c.ok;
+    let ok = true;
+    try { ok = require('fs').statSync(dir).isDirectory(); } catch (e) { ok = !(e && (e.code === 'ENOENT' || e.code === 'ENOTDIR')); }
+    this.folders.set(dir, { at: now, ok });
+    if (this.folders.size > 2000) this.folders.clear();
+    return ok;
   }
 
   groupWorkspaces(sessions, byId) {

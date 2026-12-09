@@ -9,6 +9,9 @@
 //        'canceled' the person stopped it
 //        ''         anything else (mid-turn)
 //   runner: optional state reported by an external job runner ('done' | 'failed' | 'stalled' | 'running')
+//   live:   optional, from a running-process check: 'busy' | 'idle' (the session's process is alive)
+//   gone:   optional, true when the tool tracks running processes and this session has none
+//   folder_missing: set by the collector when the session's folder no longer exists
 const { SEC, MIN, short, firstLine } = require('./util');
 
 const abandonedAfter = () => (Number(process.env.AO_ABANDON_MIN) || 90) * MIN;
@@ -50,6 +53,16 @@ function deriveState(s, now) {
   else if (age <= abandonedAfter()) { state = 'stalled'; why = 'quiet for ' + Math.round(age / MIN) + ' min'; }
   else if (s.interactive) { state = 'done'; why = 'inactive'; }
   else { state = 'failed'; why = 'abandoned without a final answer'; }
+  // What is really there right now wins over what the log suggests.
+  if (!s.runner) {
+    if (s.live === 'busy' && state !== 'failed') { state = 'working'; why = 'process is running'; }
+    else if (s.live === 'idle' && (state === 'stalled' || state === 'done' || state === 'working') && end !== 'final' && end !== 'canceled') {
+      state = 'idle'; why = 'open, waiting for input';
+    } else if (s.gone && (state === 'working' || state === 'idle' || state === 'stalled')) {
+      state = 'done'; why = 'process closed';
+    }
+    if (s.folder_missing && state !== 'working' && state !== 'failed') { state = 'done'; why = 'folder no longer exists'; }
+  }
   s.state = state; s.state_why = why;
   ageFailed(s, now);
 }

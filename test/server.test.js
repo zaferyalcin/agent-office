@@ -47,7 +47,7 @@ test('HTTP server serves UI, API state, security guards and trace 404s', async (
   const cfgFile = path.join(tmpDir, 'config.json');
   fs.writeFileSync(cfgFile, JSON.stringify({
     providers: {
-      'claude-code': { root: emptyDir, quota: 'off' },
+      'claude-code': { root: emptyDir, quota: 'off', appData: emptyDir },
       antigravity: { brain: emptyDir, runs: '', quota: false },
       codex: { home: emptyDir },
       'gemini-cli': { root: emptyDir },

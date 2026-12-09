@@ -10,7 +10,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { MIN, DAY, short, statOrNull, listDir, readJSONFile, Samples } = require('../util');
+const { MIN, short, statOrNull, listDir, readJSONFile, Samples, claudeAppDirs } = require('../util');
 
 const FIRST_READ = 4 * 1024 * 1024;  // how much of an existing log is read the first time
 const CHUNK = 1024 * 1024;
@@ -19,25 +19,6 @@ const QUIET_DONE = 10 * MIN;          // no command for this long: the session i
 
 const MAIN_RE = /^(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)(?:\.\d+)? \[[a-z]+\] \[remote-bash\] vmUser=rcw-([a-z0-9]+)(?: mounts=(\S*))?/;
 const VM_RE = /^(\d{4})\/(\d\d)\/(\d\d) (\d\d):(\d\d):(\d\d) \[process:[^\]]*\] spawn: name=rcw-([a-z0-9]+)/;
-
-// Default places of the desktop app's logs and data, derived from the home folder (not from %APPDATA%,
-// so a test home stays isolated). Store installs on Windows keep data under AppData\Local\Claude-Data\claude_*.
-function defaultDirs(home) {
-  const logs = [], data = [];
-  if (process.platform === 'win32') {
-    const local = path.join(home, 'AppData', 'Local'), roaming = path.join(home, 'AppData', 'Roaming');
-    logs.push(path.join(local, 'Claude', 'Logs'), path.join(roaming, 'Claude', 'logs'));
-    for (const d of listDir(path.join(local, 'Claude-Data')) || []) if (d.isDirectory()) data.push(path.join(local, 'Claude-Data', d.name));
-    data.push(path.join(roaming, 'Claude'));
-  } else if (process.platform === 'darwin') {
-    logs.push(path.join(home, 'Library', 'Logs', 'Claude'));
-    data.push(path.join(home, 'Library', 'Application Support', 'Claude'));
-  } else {
-    logs.push(path.join(home, '.config', 'Claude', 'logs'));
-    data.push(path.join(home, '.config', 'Claude'));
-  }
-  return { logs, data };
-}
 
 // Reads lines appended to a text log since the last call. Starts over when the file shrinks (rotation).
 class LogTail {
@@ -70,7 +51,7 @@ class ClaudeRemote {
     cfg = cfg || {};
     this.id = 'claude-remote'; this.label = 'Claude (cloud)';
     const home = os.homedir();
-    const def = defaultDirs(home);
+    const def = claudeAppDirs(home);
     const asList = (v) => (Array.isArray(v) ? v : v ? [v] : null);
     this.logDirs = asList(cfg.logs) || asList(process.env.AO_CLAUDE_APP_LOGS) || def.logs;
     this.dataDirs = asList(cfg.data) || def.data;

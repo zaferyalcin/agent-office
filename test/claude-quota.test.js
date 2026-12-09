@@ -9,6 +9,9 @@ const path = require('path');
 const ClaudeCode = require('../src/providers/claude-code');
 const { MIN, HOUR, DAY } = require('../src/util');
 
+// keep the Claude desktop app's real usage history out of these tests
+process.env.AO_CLAUDE_APP_DATA = '';
+
 const T0 = Date.UTC(2026, 5, 10, 12, 0, 0);
 
 function writeCreds(credFile, data, mtimeMs) {

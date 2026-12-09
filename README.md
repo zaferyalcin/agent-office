@@ -156,10 +156,18 @@ What is shown for each tool:
 
 **Limits in detail**
 
-- **Claude Code** does not store your plan's limits on disk. Without configuration, a limit is shown only when a request in the logs was rejected for reaching it; that window then shows "Limit reached" with its reset time, until later requests succeed again. To see both windows all the time, turn on the usage check with `"quota": "oauth"` (see [Configuration](#configuration) and [Privacy and cost](#privacy-and-cost)). It then also shows the separate weekly Opus and Sonnet windows when Anthropic reports them.
+- **Claude Code** itself does not store your plan's limits on disk. If the Claude desktop app is installed, Agent Office reads the plan usage it records (`plan-usage-history.json` in the app's data folder) and shows the 5-hour and weekly windows for every Claude account used in the app, one card per account. The app records these readings while its usage view has been opened in the last day; they carry no reset times, so reset times come from the usage check below when it is on and its sign-in is fresh. Without the desktop app or configuration, a limit is shown only when a request in the logs was rejected for reaching it; that window then shows "Limit reached" with its reset time, until later requests succeed again. To see both windows all the time, turn on the usage check with `"quota": "oauth"` (see [Configuration](#configuration) and [Privacy and cost](#privacy-and-cost)). It then also shows the separate weekly Opus and Sonnet windows when Anthropic reports them.
 - **Codex** writes its own rate-limit report (both windows, percentage used and reset time) into every `token_count` event. Agent Office uses the newest one.
 - **Gemini CLI** does not record limits, so none are shown.
 - **Antigravity** limits come from running `agy usage` locally, at most once a minute, in the background. Each quota group (for example a pool shared by several model vendors) gets its own card.
+- **Several accounts:** every usage card names the account it belongs to. Claude cards come from the desktop app's history per account. For Antigravity, the signed-in Google account is read from agy's newest log; when you switch accounts, the previous account's cards stay with their last reading, marked as old, until Agent Office restarts.
+
+**Live checks**
+
+States are not fixed once an agent is found. On every refresh Agent Office checks again:
+
+- whether a Claude Code session's process is still running (`~/.claude/sessions/<pid>.json`, which Claude Code keeps for each open session). A running session that is busy shows as working even during a long quiet step; an open session waiting for you stays idle; a session whose process has closed is shown as done.
+- whether each agent's folder still exists. An agent whose folder was deleted or moved is shown as done with "folder no longer exists", unless it is working right now.
 
 **Antigravity job runners**
 
@@ -294,6 +302,7 @@ A config file that exists but is not valid JSON stops the program with an error 
 | `update_check` | `true` | `false` stops the check for new versions. Same as `AO_NO_UPDATE_CHECK=1`. Always off in `--demo` mode. |
 | `providers.<id>.enabled` | `true` | `false` turns that tool's reader off completely. Ids: `claude-code`, `claude-remote`, `codex`, `gemini-cli`, `antigravity`. |
 | `providers.claude-code.root` | `~/.claude/projects` | Folder with Claude Code's project logs. |
+| `providers.claude-code.appData` | the Claude desktop app's data folder | Folder (or list) with the desktop app's `plan-usage-history.json`. `""` turns this source off. Same as `AO_CLAUDE_APP_DATA`. |
 | `providers.claude-code.quota` | `"off"` | `"oauth"` turns on the Claude usage check (both windows with reset times). Same as `AO_CLAUDE_QUOTA=oauth`. |
 | `providers.claude-remote.logs` | the Claude desktop app's log folder | Folder (or list of folders) with the desktop app's `main.log` and `coworkd.log`. |
 | `providers.claude-remote.data` | the Claude desktop app's data folder | Folder (or list) with `claude_desktop_config.json` and `local-agent-mode-sessions/`, used to name each session's folder. |

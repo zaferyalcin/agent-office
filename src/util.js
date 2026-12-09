@@ -133,7 +133,26 @@ class Samples {
   }
 }
 
+// Where the Claude desktop app keeps its logs and data, derived from the home folder (not from %APPDATA%,
+// so a test home stays isolated). Store installs on Windows keep data under AppData\Local\Claude-Data\claude_*.
+function claudeAppDirs(home) {
+  const logs = [], data = [];
+  if (process.platform === 'win32') {
+    const local = path.join(home, 'AppData', 'Local'), roaming = path.join(home, 'AppData', 'Roaming');
+    logs.push(path.join(local, 'Claude', 'Logs'), path.join(roaming, 'Claude', 'logs'));
+    for (const d of listDir(path.join(local, 'Claude-Data')) || []) if (d.isDirectory()) data.push(path.join(local, 'Claude-Data', d.name));
+    data.push(path.join(roaming, 'Claude'));
+  } else if (process.platform === 'darwin') {
+    logs.push(path.join(home, 'Library', 'Logs', 'Claude'));
+    data.push(path.join(home, 'Library', 'Application Support', 'Claude'));
+  } else {
+    logs.push(path.join(home, '.config', 'Claude', 'logs'));
+    data.push(path.join(home, '.config', 'Claude'));
+  }
+  return { logs, data };
+}
+
 module.exports = {
   SEC, MIN, HOUR, DAY, oneLine, cut, short, stripBom, tryJSON, statOrNull, listDir, readText, readJSONFile,
-  tailText, firstLine, JsonlTail, vendorOf, Samples, path,
+  tailText, firstLine, JsonlTail, vendorOf, Samples, claudeAppDirs, path,
 };

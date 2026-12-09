@@ -769,7 +769,10 @@
         ? '<span class="stale-age" title="' + esc(fullTime(q.checked)) + '">' + esc(t('quota.lastReading', { s: age })) + '</span>'
         : '<span title="' + esc(fullTime(q.checked)) + '">' + esc(t('quota.checked', { s: age })) + '</span>');
     }
-    let h = '<div class="card quota mqs' + (stale ? ' stale' : '') + '"><h3>' + mq(esc(q.tool + (q.label && q.label !== q.tool ? ': ' + q.label : ''))) + '</h3><div class="src">' +
+    // which account this reading belongs to, so several subscriptions of one tool stay apart
+    const acct = q.account || (q.account_id ? '#' + q.account_id : '');
+    let h = '<div class="card quota mqs' + (stale ? ' stale' : '') + '"><h3>' + mq(esc(q.tool + (q.label && q.label !== q.tool ? ': ' + q.label : ''))) + '</h3>' +
+      (acct ? '<div class="acct" title="' + esc(acct) + '">' + esc(acct) + '</div>' : '') + '<div class="src">' +
       srcParts.join('. ') + '</div>';
     let needOptin = false;
     for (const w of wins) {

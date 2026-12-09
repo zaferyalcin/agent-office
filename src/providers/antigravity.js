@@ -4,7 +4,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const core = require('./antigravity-core');
-const { MIN, DAY, Samples, readJSONFile, statOrNull } = require('../util');
+const { MIN, DAY, Samples, readJSONFile, statOrNull, tailText } = require('../util');
 const { guessDir } = require('../workspace');
 
 // absolute paths inside free text; Windows paths may contain spaces ("C:\My Projects\...")
@@ -27,13 +27,27 @@ class Antigravity {
     this.samples = new Map(); // conversation id -> { version, samples }
     this.dirs = new Map();    // conversation id -> { version, dir }
     this.acct = null; this.acctAt = 0;
+    this.agyAcct = { mtime: -1, email: '' };
+    this.byAccount = new Map(); // account e-mail ('' when unknown) -> last usage reading { groups, checked }
+  }
+  // The Google account agy is signed in to, from its newest log (written by every agy run, `agy usage` included).
+  agyAccount() {
+    const f = path.join(path.dirname(this.col.cfg.brain), 'cli.log'), st = statOrNull(f);
+    if (!st) return this.agyAcct.email;
+    if (st.mtimeMs === this.agyAcct.mtime) return this.agyAcct.email;
+    const txt = tailText(f, 512 * 1024) || '';
+    const re = /(?:authenticated successfully as|applyAuthResult: email=)\s*([^\s,]+@[^\s,]+)/g;
+    let m, email = '';
+    while ((m = re.exec(txt))) email = m[1];
+    this.agyAcct = { mtime: st.mtimeMs, email: email || this.agyAcct.email };
+    return this.agyAcct.email;
   }
   available() { return !!statOrNull(this.col.cfg.brain); }
   account() {
     if (Date.now() - this.acctAt < 5 * MIN) return this.acct;
     this.acctAt = Date.now();
     const j = readJSONFile(path.join(os.homedir(), '.gemini', 'google_accounts.json'));
-    const email = j && typeof j.active === 'string' ? j.active : '';
+    const email = (j && typeof j.active === 'string' && j.active) || this.agyAccount();
     this.acct = email ? { name: email.split('@')[0], email } : null;
     return this.acct;
   }
@@ -85,13 +99,28 @@ class Antigravity {
     this.dirs.set(id, { version: tr.version, dir });
     return dir;
   }
+  // One set of cards per Google account: the signed-in account's live reading, and the last reading of any
+  // other account agy was signed in to while Agent Office ran.
   quotas(now) {
     const q = this.col.quota;
-    if (!q.groups.length) return q.error && this.col.transcripts.size ? [{ id: 'antigravity', tool: this.label, label: 'Antigravity quota', windows: [], error: q.error, checked: null }] : [];
-    return q.groups.map((g) => ({
-      id: 'antigravity:' + g.name, tool: this.label,
+    const current = this.agyAccount();
+    // a reading older than the newest log may belong to the account that was signed in before
+    if (q.groups.length && q.checked && !(this.agyAcct.mtime > q.checked + 5000)) {
+      const prev = this.byAccount.get(current);
+      if (!prev || prev.checked !== q.checked) this.byAccount.set(current, { groups: q.groups, checked: q.checked });
+    }
+    if (!this.byAccount.size) return q.error && this.col.transcripts.size ? [{ id: 'antigravity', tool: this.label, label: 'Antigravity quota', windows: [], error: q.error, checked: null }] : [];
+    const out = [];
+    const accounts = [...this.byAccount.keys()].sort((a, b) => (a === current ? -1 : b === current ? 1 : 0));
+    for (const acct of accounts) out.push(...this.cardsFor(acct, this.byAccount.get(acct), acct !== current));
+    return out;
+  }
+  cardsFor(acct, reading, other) {
+    return reading.groups.map((g) => ({
+      id: 'antigravity:' + g.name + (acct ? ':' + acct : ''), tool: this.label,
       label: g.name.replace(/\s+models?$/i, ''), shared: /and/i.test(g.name),
-      vendors: vendorsIn(g.name), checked: q.checked,
+      vendors: vendorsIn(g.name), checked: reading.checked,
+      account: acct, stale: other || undefined,
       windows: g.limits.map((l) => {
         const reset = Date.parse(l.reset) || 0;
         return {

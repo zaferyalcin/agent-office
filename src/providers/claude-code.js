@@ -5,13 +5,16 @@ const os = require('os');
 const path = require('path');
 const https = require('https');
 const {
-  MIN, HOUR, DAY, short, cut, tryJSON, statOrNull, listDir, readJSONFile, readText, JsonlTail, Samples, firstLine,
+  MIN, HOUR, DAY, short, cut, tryJSON, statOrNull, listDir, readJSONFile, readText, JsonlTail, Samples, firstLine, claudeAppDirs,
 } = require('../util');
 
 const MAX_FIRST = 24 * 1024 * 1024;
 const QUOTA_POLL_MS = 5 * MIN;
 const QUOTA_MAX_BACKOFF_MS = 60 * MIN;
 const QUOTA_STALE_MS = 15 * MIN;
+// The desktop app records plan usage about every 10-15 minutes while its usage view was opened in the last day.
+const DESKTOP_STALE_MS = 30 * MIN;
+const DESKTOP_KEEP_MS = 8 * DAY;
 // bookkeeping records Claude Code writes next to the conversation; never needed here
 const SKIP_HEAD = /^\{"type":"(api-|data-flow|queue-|attachment|file-history|tools-used|derived-from|atis|denial|artifact|cost-state|mode|last-prompt|progress)/;
 
@@ -170,6 +173,9 @@ class ClaudeCode {
     const base = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
     this.id = 'claude-code'; this.label = 'Claude Code';
     this.root = (cfg && cfg.root) || path.join(base, 'projects');
+    // Claude Code registers every running session in <config>/sessions/<pid>.json (pid, session id, busy/idle).
+    this.liveDir = (cfg && cfg.liveDir) || (cfg && cfg.root ? path.join(path.dirname(cfg.root), 'sessions') : path.join(base, 'sessions'));
+    this.live = { at: 0, available: false, byId: new Map() };
     this.configFile = process.env.CLAUDE_CONFIG_DIR ? path.join(base, '.claude.json') : path.join(os.homedir(), '.claude.json');
     this.credFile = (cfg && cfg.credFile) || path.join(base, '.credentials.json');
     this.quotaMode = (cfg && cfg.quota) || process.env.AO_CLAUDE_QUOTA || 'off';
@@ -177,6 +183,13 @@ class ClaudeCode {
     this.fetchUsage = (cfg && cfg.fetchUsage) || null;
     this.sessions = new Map();
     this.acct = null; this.acctAt = 0;
+    // Plan usage the Claude desktop app records for every account signed in to it (no network call here).
+    const appData = (cfg && cfg.appData !== undefined) ? cfg.appData
+      : process.env.AO_CLAUDE_APP_DATA !== undefined ? process.env.AO_CLAUDE_APP_DATA
+      : claudeAppDirs(os.homedir()).data;
+    this.appDataDirs = Array.isArray(appData) ? appData : appData ? [appData] : [];
+    this.desk = { sig: '', byOrg: new Map() };
+    this.orgNames = new Map(); // organization uuid -> account e-mail or name, learned from Claude Code's config
     this.q = {
       checked: 0, tried: 0, nextTry: 0, retryAt: 0, backoff: 0,
       authBlockedMtime: null, lastCredMtime: null,
@@ -190,9 +203,28 @@ class ClaudeCode {
     const j = readJSONFile(this.configFile);
     const a = j && j.oauthAccount;
     this.acct = a ? { name: a.displayName || a.fullName || '', email: a.emailAddress || '', org: a.organizationName || '' } : null;
+    if (a && a.organizationUuid) this.orgNames.set(a.organizationUuid, a.emailAddress || a.displayName || a.organizationName || '');
     return this.acct;
   }
+  // Which sessions have a running process right now. Re-checked every few seconds, so a closed
+  // session stops showing as working even when its log ended mid-turn.
+  liveSessions(now) {
+    if (now - this.live.at < 5000 && now >= this.live.at) return this.live;
+    const byId = new Map();
+    const ents = listDir(this.liveDir);
+    for (const f of ents || []) {
+      if (!f.isFile() || !/^\d+\.json$/.test(f.name)) continue;
+      const j = readJSONFile(path.join(this.liveDir, f.name));
+      if (!j || typeof j.sessionId !== 'string' || !(j.pid > 0)) continue;
+      let alive = true;
+      try { process.kill(j.pid, 0); } catch (e) { alive = !!(e && e.code === 'EPERM'); }
+      if (alive) byId.set(j.sessionId, { pid: j.pid, status: j.status === 'busy' ? 'busy' : 'idle', name: typeof j.name === 'string' ? j.name : '' });
+    }
+    this.live = { at: now, available: !!ents, byId };
+    return this.live;
+  }
   scan(now, windowMs) {
+    const live = this.liveSessions(now);
     const dirs = listDir(this.root) || [];
     const seen = new Set(), from = now - windowMs;
     for (const d of dirs) {
@@ -230,6 +262,8 @@ class ClaudeCode {
       const m = s.meta;
       let best = null, bestOut = -1;
       for (const k in s.models) if (s.models[k].out > bestOut) { best = k; bestOut = s.models[k].out; }
+      // the top-level session id is the part after "cc:" and before any "/agent-..."
+      const sid = s.id.slice(3).split('/')[0], proc = live.byId.get(sid);
       out.push({
         id: s.id, provider: this.id, tool: this.label,
         kind: m ? 'subagent' : 'session', parent: m ? m.parent : null,
@@ -243,6 +277,9 @@ class ClaudeCode {
         end: m ? (m.finished || s.end === 'turn' ? 'final' : s.end) : s.end,
         interactive: !m, last_action: s.lastAction, partial: s.tail.partial,
         n_files: s.files.size, samples: s.samples,
+        // live process check; a subagent only learns that its session's process is gone
+        live: proc && !m ? proc.status : null,
+        gone: live.available && !proc,
       });
     }
     return out;
@@ -255,9 +292,68 @@ class ClaudeCode {
     s.update();
   }
 
-  // Exact limits: a rejected request records its reset time; the opt-in usage check reports both windows.
+  // One card per Claude account. Sources, freshest first per account:
+  //  - the opt-in usage check (Claude Code's own sign-in): both windows with exact reset times
+  //  - the Claude desktop app's plan usage history: both windows for every account used in the app, no reset times
+  //  - a rejected request in a log: the reset time of the window that was hit
   quotas(now) {
     if (typeof now !== 'number') now = Date.now();
+    this.account();
+    const api = this.apiQuota(now);
+    const desk = this.desktopUsage(now);
+    const apiOrg = this.q.org || '';
+    const out = [];
+    let apiShown = false;
+    for (const [org, d] of desk) {
+      if (now - d.t > DESKTOP_KEEP_MS) continue;
+      const sameAsApi = api && (org === apiOrg || (!apiOrg && desk.size === 1));
+      if (sameAsApi && this.q.windows && this.q.checked >= d.t) continue; // the usage check is newer
+      const apiWins = sameAsApi && this.q.windows ? this.q.windows : [];
+      const resetOf = (win) => {
+        const w = apiWins.find((x) => x.window === win && !x.label);
+        return w && w.resets_at && w.resets_at > now ? w.resets_at : null;
+      };
+      const windows = [];
+      if (typeof d.fh === 'number') windows.push({ window: '5h', left_pct: Math.max(0, Math.round(100 - d.fh)), resets_at: resetOf('5h') });
+      if (typeof d.sd === 'number') windows.push({ window: 'week', left_pct: Math.max(0, Math.round(100 - d.sd)), resets_at: resetOf('week') });
+      if (!windows.length) continue;
+      if (sameAsApi) apiShown = true;
+      out.push({
+        id: 'claude-code:' + org, tool: this.label, label: 'Claude subscription', vendors: ['anthropic'],
+        account: this.orgNames.get(org) || '', account_id: org.slice(0, 8), source: 'desktop',
+        windows, checked: d.t, stale: now - d.t > DESKTOP_STALE_MS,
+        error: null, error_code: null, next_try: null, optin: false,
+      });
+    }
+    if (api && !apiShown) {
+      if (apiOrg) { api.id = 'claude-code:' + apiOrg; api.account = this.orgNames.get(apiOrg) || ''; api.account_id = apiOrg.slice(0, 8); }
+      out.unshift(api);
+    }
+    return out;
+  }
+  // Latest desktop-app reading per organization, re-read only when the file changes.
+  desktopUsage() {
+    const files = [];
+    for (const d of this.appDataDirs) {
+      const f = path.join(d, 'plan-usage-history.json'), st = statOrNull(f);
+      if (st) files.push([f, st]);
+    }
+    const sig = files.map(([f, st]) => f + ':' + st.mtimeMs + ':' + st.size).join('|');
+    if (sig === this.desk.sig) return this.desk.byOrg;
+    const byOrg = new Map();
+    for (const [f] of files) {
+      const j = readJSONFile(f);
+      for (const x of (j && Array.isArray(j.samples)) ? j.samples : []) {
+        if (!x || typeof x.org !== 'string' || typeof x.t !== 'number' || !x.u) continue;
+        const cur = byOrg.get(x.org);
+        if (!cur || x.t > cur.t) byOrg.set(x.org, { t: x.t, fh: x.u.fh, sd: x.u.sd });
+      }
+    }
+    this.desk = { sig, byOrg };
+    return byOrg;
+  }
+  // The opt-in usage check, or limits seen in the logs.
+  apiQuota(now) {
     this.refreshQuota(now);
     const windows = [];
     if (this.q.windows) {
@@ -283,16 +379,16 @@ class ClaudeCode {
         else windows.push({ window: w, left_pct: null, resets_at: null, note: this.quotaMode === 'oauth' ? (this.q.error ? 'unavailable' : 'checking') : 'not exposed in local files' });
       }
     }
-    if (!this.sessions.size && !this.q.windows && !this.q.error) return [];
+    if (!this.sessions.size && !this.q.windows && !this.q.error) return null;
     const checked = this.q.checked || null;
     const stale = !!(checked && now - checked > QUOTA_STALE_MS);
     const nextTry = this.q.retryAt && this.q.retryAt > now ? this.q.retryAt : null;
-    return [{
+    return {
       id: 'claude-code', tool: this.label, label: 'Claude subscription', vendors: ['anthropic'],
       windows, checked, stale,
       error: this.q.error || null, error_code: this.q.errorCode || null, next_try: nextTry,
       optin: this.quotaMode !== 'oauth',
-    }];
+    };
   }
   scheduleBackoff(now, retryAfterVal) {
     const expDelay = Math.min(QUOTA_MAX_BACKOFF_MS, QUOTA_POLL_MS * Math.pow(2, this.q.backoff));
@@ -344,6 +440,7 @@ class ClaudeCode {
     const cred = readJSONFile(this.credFile);
     const oauth = cred && cred.claudeAiOauth;
     const tok = oauth && oauth.accessToken;
+    this.q.org = (oauth && typeof oauth.organizationUuid === 'string') ? oauth.organizationUuid : '';
     if (!tok) {
       this.q.errorCode = 'no_creds';
       this.q.error = 'no local sign-in found';
