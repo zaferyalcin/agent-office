@@ -53,3 +53,27 @@ test('no desktop app logs means the provider is not available', () => {
   const p = new ClaudeRemote({ logs: [path.join(os.tmpdir(), 'ao-none-' + Date.now())], data: [] });
   assert.strictEqual(p.available(), false);
 });
+
+test('a newly granted cloud session shows up before it runs a command, in a folder that still exists', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-remote-'));
+  const logs = path.join(root, 'logs'), data = path.join(root, 'data');
+  const oldDir = path.join(root, 'old-name'), newDir = path.join(root, 'new-name');
+  fs.mkdirSync(logs); fs.mkdirSync(data); fs.mkdirSync(newDir);
+  const now = Date.now();
+  fs.writeFileSync(path.join(logs, 'main.log'), localStamp(new Date(now - 60 * 1000)) + ' [info] [remote-bash] vmUser=rcw-016moved mounts=new-name:rw cmdLen=4\n');
+  const cfgFile = path.join(data, 'claude_desktop_config.json');
+  const write = (grants) => fs.writeFileSync(cfgFile, JSON.stringify({ preferences: { remoteSessionFolderGrants: grants } }));
+  write({ session_016Moved: [oldDir, newDir] });
+  const p = new ClaudeRemote({ logs: [logs], data: [data] });
+  let list = p.scan(now, 8 * 24 * 3600 * 1000);
+  assert.strictEqual(list.find((s) => s.id === 'cr:016moved').cwd, newDir); // the renamed folder, not the old one
+  // a session granted while Agent Office runs appears at once
+  write({ session_016Moved: [oldDir, newDir], session_016Fresh: [newDir] });
+  p.grantsAt = 0;
+  list = p.scan(now + 1000, 8 * 24 * 3600 * 1000);
+  const fresh = list.find((s) => s.id === 'cr:016fresh');
+  assert.ok(fresh, 'new session should be listed');
+  assert.strictEqual(fresh.steps, 0);
+  assert.strictEqual(fresh.end, '');
+  fs.rmSync(root, { recursive: true, force: true });
+});

@@ -15,7 +15,8 @@ const { MIN, short, statOrNull, listDir, readJSONFile, Samples, claudeAppDirs } 
 const FIRST_READ = 4 * 1024 * 1024;  // how much of an existing log is read the first time
 const CHUNK = 1024 * 1024;
 const GRANTS_TTL = 30 * 1000;
-const QUIET_DONE = 10 * MIN;          // no command for this long: the session is treated as finished its turn
+const QUIET_DONE = 10 * MIN;
+const HOUR_MS = 60 * MIN;          // no command for this long: the session is treated as finished its turn
 
 const MAIN_RE = /^(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)(?:\.\d+)? \[[a-z]+\] \[remote-bash\] vmUser=rcw-([a-z0-9]+)(?: mounts=(\S*))?/;
 const VM_RE = /^(\d{4})\/(\d\d)\/(\d\d) (\d\d):(\d\d):(\d\d) \[process:[^\]]*\] spawn: name=rcw-([a-z0-9]+)/;
@@ -59,6 +60,8 @@ class ClaudeRemote {
     this.tails = new Map();   // file -> LogTail
     this.events = new Map();  // lower-case id -> { ms: Set<number>, mounts: Set<string> }
     this.grants = new Map(); this.grantsAt = 0;
+    this.grantSeen = new Map(); // session (lower case) -> when its folder grant first appeared (0: before we started)
+    this.grantsLoaded = false;
     this.acct = null; this.acctAt = 0;
   }
   logFiles() {
@@ -93,10 +96,15 @@ class ClaudeRemote {
       for (const f of folders) if (typeof f === 'string' && !cur.folders.includes(f)) cur.folders.push(f);
       g.set(k, cur);
     };
+    let newest = null, cfgMtime = 0;
     for (const d of this.dataDirs) {
-      const cfg = readJSONFile(path.join(d, 'claude_desktop_config.json'));
+      const cfgFile = path.join(d, 'claude_desktop_config.json'), st = statOrNull(cfgFile);
+      const cfg = readJSONFile(cfgFile);
       const grants = cfg && cfg.preferences && cfg.preferences.remoteSessionFolderGrants;
-      if (grants && typeof grants === 'object') for (const id of Object.keys(grants)) add(id, grants[id]);
+      if (grants && typeof grants === 'object') {
+        for (const id of Object.keys(grants)) { add(id, grants[id]); newest = id.replace(/^session_/, '').toLowerCase(); }
+        if (st && st.mtimeMs > cfgMtime) cfgMtime = st.mtimeMs;
+      }
       const lam = path.join(d, 'local-agent-mode-sessions');
       for (const a of listDir(lam) || []) {
         if (!a.isDirectory()) continue;
@@ -107,14 +115,36 @@ class ClaudeRemote {
         }
       }
     }
+    // A session gets its folder grant when it starts, often before it runs any command. Grants carry no
+    // time, so a grant that appears while Agent Office runs is stamped with the time it was first seen; at
+    // start-up only the newest grant is taken as recent, stamped with the config file's time.
+    for (const k of g.keys()) {
+      if (this.grantSeen.has(k)) continue;
+      let t = 0;
+      if (this.grantsLoaded) t = now;
+      else if (k === newest && cfgMtime && now - cfgMtime < HOUR_MS) t = Math.min(now, cfgMtime);
+      this.grantSeen.set(k, t);
+    }
+    this.grantsLoaded = true;
     this.grants = g;
     return g;
+  }
+  // The folder a session works in: the one it last ran a command in, else any granted folder still on disk.
+  folderFor(g, e) {
+    const folders = g ? g.folders : [];
+    const exists = (f) => { const st = statOrNull(f); return !!(st && st.isDirectory()); };
+    if (e && e.lastMount) { const f = folders.find((x) => path.basename(x) === e.lastMount && exists(x)); if (f) return f; }
+    for (let i = folders.length - 1; i >= 0; i--) if (exists(folders[i])) return folders[i];
+    return folders[folders.length - 1] || '';
   }
   note(id, ms, mount) {
     let e = this.events.get(id);
     if (!e) { e = { ms: new Set(), mounts: new Set() }; this.events.set(id, e); }
     e.ms.add(ms);
-    if (mount) for (const m of mount.split(',')) { const name = m.split(':')[0]; if (name) e.mounts.add(name); }
+    if (mount) for (const m of mount.split(',')) {
+      const name = m.split(':')[0];
+      if (name) { e.mounts.add(name); if (!e.lastAt || ms >= e.lastAt) { e.lastAt = ms; e.lastMount = name; } }
+    }
   }
   line(l) {
     if (!l.includes('rcw-')) return;
@@ -141,9 +171,8 @@ class ClaudeRemote {
       let first = Infinity, last = 0;
       for (const ms of e.ms) { if (ms < first) first = ms; if (ms > last) last = ms; }
       const g = grants.get(k);
-      const folders = g ? g.folders : [];
-      const cwd = folders[0] || '';
-      const where = cwd ? path.basename(cwd) : [...e.mounts][0] || '';
+      const cwd = this.folderFor(g, e);
+      const where = cwd ? path.basename(cwd) : e.lastMount || [...e.mounts][0] || '';
       out.push({
         id: 'cr:' + k, provider: this.id, tool: this.label, kind: 'session', parent: null,
         name: 'Claude', role: '',
@@ -155,6 +184,24 @@ class ClaudeRemote {
         // the log only shows commands, not turns: a quiet session is taken to have finished its turn
         end: now - last > QUIET_DONE ? 'turn' : '',
         interactive: true, last_action: 'Bash (on this computer)', partial: false,
+        n_files: 0, samples: new Samples(),
+      });
+    }
+    // sessions that were just granted a folder but have not run a command yet
+    for (const [k, g] of grants) {
+      const t = this.grantSeen.get(k) || 0;
+      if (!t || t < from || this.events.has(k)) continue;
+      const cwd = this.folderFor(g, null);
+      out.push({
+        id: 'cr:' + k, provider: this.id, tool: this.label, kind: 'session', parent: null,
+        name: 'Claude', role: '',
+        task: short('Cloud session started' + (cwd ? ' in ' + path.basename(cwd) : ''), 160),
+        cwd, branch: '', client: 'cloud',
+        user: acct ? acct.name : '', account: acct ? acct.email : '',
+        started: t, last: t, steps: 0,
+        model: null, models: {}, tokens: { in: 0, cache: 0, out: 0 },
+        end: now - t > QUIET_DONE ? 'turn' : '',
+        interactive: true, last_action: 'Started, no command run on this computer yet', partial: false,
         n_files: 0, samples: new Samples(),
       });
     }
