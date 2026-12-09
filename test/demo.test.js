@@ -44,7 +44,7 @@ test('demo mode loads only the demo provider and no real provider', () => {
   assert.strictEqual(state.demo, true);
   assert.strictEqual(state.now, T0);
   // Real provider tool summaries are exposed for UI tool-filter chips without loading real providers.
-  assert.strictEqual(state.providers.length, 4);
+  assert.strictEqual(state.providers.length, 5);
   for (const p of state.providers) {
     assert.strictEqual(p.available, true);
     assert.strictEqual(p.error, null);
@@ -95,10 +95,11 @@ test('demo payload has workspaces, every state, subagents (incl. 3-level tree), 
 
   // Session shape parity
   for (const s of state.sessions) {
-    assert.ok(/^(cc|ag|cx|gc):/.test(s.id), `unexpected id prefix: ${s.id}`);
+    assert.ok(/^(cc|ag|cx|gc|cr):/.test(s.id), `unexpected id prefix: ${s.id}`);
     assert.ok(Array.isArray(s.activity) && s.activity.length === 30, `activity beat should have 30 bins for ${s.id}`);
     assert.ok(s.started <= s.last, `started <= last for ${s.id}`);
-    assert.ok(s.label && s.task && s.model && s.vendor, `missing display fields on ${s.id}`);
+    // cloud sessions keep no transcript, so they have no model
+    assert.ok(s.label && s.task && (s.model || s.provider === 'claude-remote') && s.vendor, `missing display fields on ${s.id}`);
     assert.strictEqual(s.samples, undefined, 'samples should be stripped from serialized payload');
   }
 
@@ -158,6 +159,7 @@ test('two collects 10 s apart show deterministic progress, and longer spans rota
 
   // 5h quotas tick down slowly while reset times stay fixed
   for (let i = 0; i < s1.quotas.length; i++) {
+    if (s1.quotas[i].stale) continue; // a previous account's last reading does not move
     const q1 = s1.quotas[i].windows.find((w) => w.window === '5h');
     const q2 = s2.quotas[i].windows.find((w) => w.window === '5h');
     assert.strictEqual(q2.resets_at, q1.resets_at, '5h reset timestamp should stay fixed');

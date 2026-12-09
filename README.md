@@ -15,7 +15,7 @@ A local, read-only dashboard that shows every coding agent running on your compu
 [![Full tour of Agent Office: install, every feature, narrated and captioned](docs/tour-poster.jpg)](docs/tour.mp4)
 
 - [**Full tour** (4 min, narrated, captioned, 1920x1080)](docs/tour.mp4): installing it, then every feature, with a voiceover and a caption that says what it does.
-- [**Short demo** (40 s, silent, 1920x1080)](docs/demo.mp4): the key features only.
+- [**Short demo** (1 min, silent with captions, 1920x1080)](docs/demo.mp4): the key features, including usage per account, Claude cloud sessions and the live checks.
 
 Both are recorded in demo mode (`--demo`), so every project, person and number in them is made up. The voiceover and background music were generated with ElevenLabs.
 
@@ -123,7 +123,7 @@ The question-mark button opens a short in-app explanation of where the data come
 
 **Demo mode**
 
-`agent-office --demo` runs on generated fictional data and touches no real files. Use it to try the interface, take screenshots or record a video without showing your own projects.
+`agent-office --demo` runs on generated fictional data and touches no real files. Use it to try the interface, take screenshots or record a video without showing your own projects. The demo team covers every case: Claude cloud sessions, two Claude accounts and two Gemini accounts (one an earlier sign-in with an old reading), and the live checks (a session whose process closed, one whose folder was deleted, and one still open and waiting).
 
 Your choices (theme, language, time window, "Show finished", folded workspaces, topology on or off) are stored in the browser's `localStorage`.
 

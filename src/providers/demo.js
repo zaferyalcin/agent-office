@@ -10,8 +10,9 @@ const TOOL_META = [
   { id: 'antigravity', label: 'Antigravity' },
   { id: 'codex', label: 'Codex' },
   { id: 'gemini-cli', label: 'Gemini CLI' },
+  { id: 'claude-remote', label: 'Claude (cloud)' },
 ];
-const DEMO_PREFIXES = ['cc:', 'ag:', 'cx:', 'gc:'];
+const DEMO_PREFIXES = ['cc:', 'ag:', 'cx:', 'gc:', 'cr:'];
 
 const PEOPLE = {
   maya: { user: 'Maya Chen', account: 'maya.chen@ledgerline.example' },
@@ -27,6 +28,8 @@ const WORKSPACES = {
   risk: { id: ROOT + '/risk-models', name: 'risk-models', path: ROOT + '/risk-models', top: ROOT + '/risk-models', branch: 'main', git: true },
   ledger: { id: ROOT + '/core-ledger', name: 'core-ledger', path: ROOT + '/core-ledger', top: ROOT + '/core-ledger', branch: 'main', git: true },
   infra: { id: ROOT + '/infra', name: 'infra', path: ROOT + '/infra', top: ROOT + '/infra', branch: 'main', git: true },
+  compliance: { id: ROOT + '/compliance-reports', name: 'compliance-reports', path: ROOT + '/compliance-reports', top: ROOT + '/compliance-reports', branch: '', git: false },
+  statements: { id: ROOT + '/old-statements', name: 'old-statements', path: ROOT + '/old-statements', top: ROOT + '/old-statements', branch: '', git: false },
 };
 
 const PAY_WAVES = [
@@ -196,6 +199,65 @@ function buildTimeline(seed, model, started, last, origin, stepMs, tokPerStep, n
 // Static blueprint definitions for the Ledgerline Bank afternoon scenario.
 function staticBlueprints() {
   return [
+    // ================================================================ live checks and cloud sessions
+    // Claude cloud sessions (project threads, Cowork) run their commands here but keep no transcript:
+    // only the folder and command count are known, no model or tokens.
+    {
+      id: 'cr:compliance-thread', provider: 'claude-remote', tool: 'Claude (cloud)', kind: 'session', parent: null,
+      name: 'Claude', role: '', ws: WORKSPACES.compliance, branch: '', client: 'cloud', cloud: true,
+      person: PEOPLE.sofia, model: null, mode: 'working', stepSec: 9, ageMin: 22,
+      tok: { in: 0, cache: 0, out: 0 },
+      label: 'Cloud session working in compliance-reports',
+      task: 'Cloud session working in compliance-reports',
+      files: [],
+      actions: [{ tool: 'Bash', arg: 'command run on this computer', res: '' }],
+    },
+    {
+      id: 'cr:infra-cowork', provider: 'claude-remote', tool: 'Claude (cloud)', kind: 'session', parent: null,
+      name: 'Claude', role: '', ws: WORKSPACES.infra, branch: '', client: 'cloud', cloud: true,
+      person: PEOPLE.ken, model: null, mode: 'idle', stepSec: 12, ageMin: 40,
+      tok: { in: 0, cache: 0, out: 0 },
+      label: 'Cloud session working in infra',
+      task: 'Cloud session working in infra',
+      files: [],
+      actions: [{ tool: 'Bash', arg: 'command run on this computer', res: '' }],
+    },
+    // its log ended mid-step, but the process is gone: the live check shows it as done
+    {
+      id: 'cc:ledger-closed', provider: 'claude-code', tool: 'Claude Code', kind: 'session', parent: null,
+      name: 'Claude Code', role: '', ws: WORKSPACES.ledger, branch: 'fix/fx-rounding', client: 'cli',
+      person: PEOPLE.daniel, model: 'claude-sonnet-5-5', mode: 'closed', stepSec: 5, ageMin: 25,
+      tok: { in: 900, cache: 6400, out: 380 },
+      label: 'FX rounding fix',
+      task: 'Fix FX rounding drift in multi-currency journal entries',
+      files: [{ path: 'src/fx/round.ts', op: 'edited' }],
+      actions: [
+        { tool: 'Read', arg: 'src/fx/round.ts', res: 'Found half-up rounding applied before conversion.' },
+        { tool: 'Edit', arg: 'src/fx/round.ts', res: 'Moved rounding after conversion, in minor units.' },
+      ],
+    },
+    // still open in a terminal and waiting for its person, long after its last turn
+    {
+      id: 'cc:risk-open', provider: 'claude-code', tool: 'Claude Code', kind: 'session', parent: null,
+      name: 'Claude Code', role: '', ws: WORKSPACES.risk, branch: 'docs/model-card', client: 'cli',
+      person: PEOPLE.aylin, model: 'claude-opus-5-5', mode: 'open', stepSec: 6, ageMin: 70,
+      tok: { in: 700, cache: 5200, out: 340 },
+      label: 'PD model card review',
+      task: 'Review the PD v4 model card before the risk committee',
+      files: [{ path: 'docs/model-card-pd-v4.md', op: 'edited' }],
+      actions: [{ tool: 'Edit', arg: 'docs/model-card-pd-v4.md', res: 'Added calibration and fairness sections.' }],
+    },
+    // its folder was deleted after it ran
+    {
+      id: 'cc:statements-moved', provider: 'claude-code', tool: 'Claude Code', kind: 'session', parent: null,
+      name: 'Claude Code', role: '', ws: WORKSPACES.statements, branch: '', client: 'cli',
+      person: PEOPLE.maya, model: 'claude-haiku-5-5', mode: 'folder-gone', stepSec: 5, ageMin: 30,
+      tok: { in: 400, cache: 2600, out: 160 },
+      label: 'Statement PDF cleanup',
+      task: 'Remove duplicate monthly statement PDFs',
+      files: [],
+      actions: [{ tool: 'Bash', arg: 'node scripts/dedupe-statements.js', res: 'Removed 212 duplicates.' }],
+    },
     // ================================================================ payments-api (Node)
     {
       id: 'cc:pay-lead', provider: 'claude-code', tool: 'Claude Code', kind: 'session', parent: null,
@@ -971,6 +1033,19 @@ class DemoProvider {
       last = stallStart - 14 * MIN;
       end = '';
       lastAction = spec.stalledAction || pickAction(actions.length - 1);
+    } else if (effMode === 'closed') {
+      // log ended mid-step a few minutes ago; the session's process has since closed
+      last = now - 4 * MIN;
+      end = 'tool';
+      lastAction = pickAction(actions.length - 1);
+    } else if (effMode === 'open') {
+      last = origin - 50 * MIN;
+      end = 'turn';
+      lastAction = pickAction(actions.length - 1);
+    } else if (effMode === 'folder-gone') {
+      last = now - 6 * MIN;
+      end = '';
+      lastAction = pickAction(actions.length - 1);
     } else if (effMode === 'failed') {
       last = origin - (spec.endedMin || 16) * MIN;
       end = 'error';
@@ -1017,6 +1092,14 @@ class DemoProvider {
       n_files: (spec.files || []).length,
       samples: tl.samples,
     };
+    // what the live checks would report for these sessions
+    if (effMode === 'closed') session.gone = true;
+    if (effMode === 'open') session.live = 'idle';
+    if (effMode === 'folder-gone') session.folder_missing = true;
+    if (spec.cloud) {
+      session.model = null; session.models = {}; session.tokens = { in: 0, cache: 0, out: 0 }; session.samples = new Samples();
+      session.steps = Math.max(1, Math.floor((last - started) / stepMs));
+    }
 
     return { session, spec, effMode, started, last, stepMs, seed };
   }
@@ -1146,15 +1229,30 @@ class DemoProvider {
 
     return [
       {
-        id: 'claude-code',
+        id: 'claude-code:org-ledgerline-team',
         tool: 'Claude Code',
         label: 'Claude subscription',
+        account: 'platform-team@ledgerline.example',
         vendors: ['anthropic'],
         windows: [
           { window: '5h', label: null, left_pct: drain(7.8, 3.6, cc5h, 5 * HOUR), resets_at: cc5h },
           { window: 'week', label: null, left_pct: wkDrain(71, 1.8), resets_at: ccWk },
         ],
         checked: now,
+        error: null,
+        optin: false,
+      },
+      {
+        id: 'claude-code:org-maya-personal',
+        tool: 'Claude Code',
+        label: 'Claude subscription',
+        account: PEOPLE.maya.account,
+        vendors: ['anthropic'],
+        windows: [
+          { window: '5h', label: null, left_pct: drain(64, 4.2, cc5h, 5 * HOUR), resets_at: cc5h },
+          { window: 'week', label: null, left_pct: wkDrain(88, 0.6), resets_at: nextReset(origin + 5 * DAY + 9 * HOUR, 7 * DAY, now) },
+        ],
+        checked: now - 6 * MIN,
         error: null,
         optin: false,
       },
@@ -1170,15 +1268,30 @@ class DemoProvider {
         checked: now,
       },
       {
-        id: 'antigravity:Gemini 4',
+        id: 'antigravity:Gemini 4:' + PEOPLE.ken.account,
         tool: 'Antigravity',
         label: 'Gemini 4',
+        account: PEOPLE.ken.account,
         shared: false,
         vendors: ['google'],
         checked: now,
         windows: [
           { window: '5h', label: null, left_pct: drain(58, 12.6, ag5h, 5 * HOUR), resets_at: ag5h, note: null },
           { window: 'week', label: null, left_pct: wkDrain(76, 1.5), resets_at: agWk, note: null },
+        ],
+      },
+      {
+        id: 'antigravity:Gemini 4:' + PEOPLE.aylin.account,
+        tool: 'Antigravity',
+        label: 'Gemini 4',
+        account: PEOPLE.aylin.account,
+        shared: false,
+        stale: true,
+        vendors: ['google'],
+        checked: now - 2 * HOUR - 10 * MIN,
+        windows: [
+          { window: '5h', label: null, left_pct: 41, resets_at: ag5h, note: null },
+          { window: 'week', label: null, left_pct: 67, resets_at: agWk, note: null },
         ],
       },
     ];
