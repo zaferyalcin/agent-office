@@ -1,13 +1,13 @@
 {
   "name": "@zaferyalcin/agent-office",
-  "version": "0.2.0",
-  "description": "A local dashboard for the coding agents running on your computer: Claude Code, Codex, Gemini CLI and Antigravity.",
+  "version": "0.2.1",
+  "description": "Local dashboard to monitor AI coding agents (Claude Code, OpenAI Codex, Gemini CLI, Antigravity): live status, subagents, token usage and exact rate-limit reset times.",
   "license": "MIT",
   "repository": {
     "type": "git",
     "url": "https://github.com/zaferyalcin/agent-office.git"
   },
-  "homepage": "https://github.com/zaferyalcin/agent-office#readme",
+  "homepage": "https://zaferyalcin.github.io/agent-office/",
   "bugs": {
     "url": "https://github.com/zaferyalcin/agent-office/issues"
   },
@@ -35,12 +35,27 @@
   },
   "keywords": [
     "claude-code",
+    "claude",
+    "anthropic",
     "codex",
+    "openai-codex",
     "gemini-cli",
+    "gemini",
     "antigravity",
-    "agents",
+    "ai-agents",
+    "coding-agents",
+    "ai-coding-assistant",
+    "agent-monitor",
     "dashboard",
-    "monitor",
-    "usage"
-  ]
+    "monitoring",
+    "observability",
+    "token-usage",
+    "rate-limits",
+    "usage-limits",
+    "subagents",
+    "developer-tools",
+    "cli",
+    "local-first"
+  ],
+  "author": "zaferyalcin (https://github.com/zaferyalcin)"
 }

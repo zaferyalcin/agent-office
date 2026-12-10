@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Office: a local dashboard for Claude Code, Codex, Gemini CLI and Antigravity agents</title>
+<meta name="description" content="Free, open-source dashboard that shows every AI coding agent running on your computer: Claude Code, OpenAI Codex, Gemini CLI and Antigravity. Live status, subagents, token usage and exact rate-limit reset times. Read-only, no account, no tokens.">
+<meta name="keywords" content="Claude Code dashboard, Claude Code usage, Claude Code rate limit, Codex CLI monitor, Gemini CLI, Antigravity, AI coding agents, agent monitor, token usage, subagents">
+<link rel="canonical" href="https://zaferyalcin.github.io/agent-office/">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#171a1f">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Agent Office">
+<meta property="og:title" content="Agent Office: see every AI coding agent on your computer">
+<meta property="og:description" content="One local dashboard for Claude Code, Codex, Gemini CLI and Antigravity: what each agent is doing, which one is stuck, tokens used and when your limits reset.">
+<meta property="og:url" content="https://zaferyalcin.github.io/agent-office/">
+<meta property="og:image" content="https://zaferyalcin.github.io/agent-office/social-preview.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="Agent Office dashboard listing running coding agents by project, with usage and limits">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Agent Office: see every AI coding agent on your computer">
+<meta name="twitter:description" content="One local dashboard for Claude Code, Codex, Gemini CLI and Antigravity agents. Free and open source.">
+<meta name="twitter:image" content="https://zaferyalcin.github.io/agent-office/social-preview.png">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Agent Office",
+  "description": "A local, read-only dashboard that shows every coding agent running on your computer (Claude Code, Codex, Gemini CLI and Antigravity), what each one is doing, and how much of your plan's limits is left.",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "Windows, macOS, Linux",
+  "url": "https://zaferyalcin.github.io/agent-office/",
+  "downloadUrl": "https://www.npmjs.com/package/@zaferyalcin/agent-office",
+  "codeRepository": "https://github.com/zaferyalcin/agent-office",
+  "license": "https://opensource.org/licenses/MIT",
+  "screenshot": "https://zaferyalcin.github.io/agent-office/screenshot-office.png",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+  "author": { "@type": "Person", "name": "zaferyalcin", "url": "https://github.com/zaferyalcin" }
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    { "@type": "Question", "name": "How do I see all my running Claude Code sessions in one place?",
+      "acceptedAnswer": { "@type": "Answer", "text": "Run npx @zaferyalcin/agent-office. It reads the session logs Claude Code already writes and lists every session and subagent by project, with its state, model, tokens and last action." } },
+    { "@type": "Question", "name": "How can I check my Claude Code usage limit and when it resets?",
+      "acceptedAnswer": { "@type": "Answer", "text": "Agent Office shows the 5-hour and weekly windows for each Claude account, how much is left, and the exact local reset time when the tool reports it." } },
+    { "@type": "Question", "name": "Does Agent Office use tokens or send my data anywhere?",
+      "acceptedAnswer": { "@type": "Answer", "text": "No. It only reads local log files, changes nothing, needs no account and uses no tokens. The only network call is an optional anonymous version check." } },
+    { "@type": "Question", "name": "Which tools does it support?",
+      "acceptedAnswer": { "@type": "Answer", "text": "Claude Code, Claude cloud sessions started from the Claude desktop app, OpenAI Codex CLI, Gemini CLI and Google Antigravity, on Windows, macOS and Linux." } }
+  ]
+}
+</script>
+<style>
+:root {
+  --ground: #171a1f; --panel: #1d2127; --raise: #242930; --line: #2e343c;
+  --ink: #ece8e0; --ink-2: #a4acb6; --ink-3: #858d98;
+  --working: #4fc08d; --stalled: #e5a43c; --failed: #e2655d;
+  --anthropic: #dba46c; --openai: #b9c6d2; --google: #6fa2f6;
+  --mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; }
+html { background: var(--ground); color: var(--ink); font: 17px/1.6 var(--sans); }
+body { margin: 0; }
+a { color: var(--google); }
+a:focus-visible, button:focus-visible { outline: 2px solid var(--google); outline-offset: 3px; }
+.wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+header.top { display: flex; align-items: center; justify-content: space-between; padding: 22px 0; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 600; letter-spacing: .01em; color: var(--ink); text-decoration: none; }
+.brand img { width: 28px; height: 28px; }
+nav a { color: var(--ink-2); text-decoration: none; margin-left: 22px; font-size: 15px; }
+nav a:hover { color: var(--ink); }
+.hero { padding: 56px 0 40px; display: grid; grid-template-columns: 1.05fr .95fr; gap: 48px; align-items: center; }
+.eyebrow { font: 13px/1 var(--mono); color: var(--ink-3); text-transform: uppercase; letter-spacing: .12em; margin: 0 0 18px; }
+h1 { font-size: clamp(34px, 4.6vw, 54px); line-height: 1.08; margin: 0 0 20px; letter-spacing: -.02em; font-weight: 650; }
+h1 em { font-style: normal; color: var(--anthropic); }
+.lede { color: var(--ink-2); font-size: 19px; margin: 0 0 30px; max-width: 34em; }
+.install { display: flex; align-items: stretch; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; max-width: 460px; }
+.install code { flex: 1; font: 15px/1 var(--mono); padding: 16px 18px; white-space: nowrap; overflow-x: auto; }
+.install code::before { content: "$ "; color: var(--ink-3); }
+.install button { background: var(--raise); color: var(--ink); border: 0; border-left: 1px solid var(--line); border-radius: 0 10px 10px 0; padding: 0 18px; font: 14px var(--sans); cursor: pointer; }
+.install button:hover { background: #2c323a; }
+.sub { font-size: 14px; color: var(--ink-3); margin: 12px 0 0; }
+.sub code { font-family: var(--mono); color: var(--ink-2); }
+.cta { display: flex; gap: 14px; margin-top: 28px; flex-wrap: wrap; }
+.btn { display: inline-block; padding: 11px 18px; border-radius: 8px; text-decoration: none; font-size: 15px; font-weight: 550; border: 1px solid var(--line); color: var(--ink); background: var(--panel); }
+.btn.primary { background: var(--ink); color: var(--ground); border-color: var(--ink); }
+.status { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px; font: 14px/1.4 var(--mono); }
+.status .ws { color: var(--ink-3); font-size: 12px; text-transform: uppercase; letter-spacing: .1em; margin: 4px 0 10px; }
+.row { display: grid; grid-template-columns: 10px 1fr auto; gap: 12px; align-items: center; padding: 9px 4px; border-top: 1px solid var(--line); }
+.row:first-of-type { border-top: 0; }
+.dot { width: 9px; height: 9px; border-radius: 50%; }
+.row .who { color: var(--ink-2); font-size: 12px; }
+.row .st { font-size: 12px; }
+.w { color: var(--working); } .s { color: var(--stalled); } .f { color: var(--failed); } .i { color: var(--ink-3); }
+.shot { margin: 40px 0 0; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--panel); }
+.shot img, .shot video { display: block; width: 100%; height: auto; }
+section { padding: 64px 0; border-top: 1px solid var(--line); }
+h2 { font-size: 30px; line-height: 1.2; margin: 0 0 12px; letter-spacing: -.01em; font-weight: 640; }
+.intro { color: var(--ink-2); max-width: 44em; margin: 0 0 36px; }
+.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.cell { background: var(--ground); padding: 26px; }
+.cell h3 { font-size: 17px; margin: 0 0 8px; font-weight: 620; }
+.cell p { margin: 0; color: var(--ink-2); font-size: 15.5px; }
+table { width: 100%; border-collapse: collapse; font-size: 15.5px; }
+th, td { text-align: left; padding: 13px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--ink-3); font-weight: 500; font-size: 13px; text-transform: uppercase; letter-spacing: .08em; }
+td:first-child { white-space: nowrap; font-weight: 560; }
+.tag { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 9px; vertical-align: 1px; }
+.faq details { border-bottom: 1px solid var(--line); padding: 18px 0; }
+.faq summary { cursor: pointer; font-weight: 580; font-size: 17.5px; list-style: none; }
+.faq summary::-webkit-details-marker { display: none; }
+.faq summary::before { content: "+"; display: inline-block; width: 22px; color: var(--ink-3); font-family: var(--mono); }
+.faq details[open] summary::before { content: "\2212"; }
+.faq p { margin: 10px 0 0 22px; color: var(--ink-2); max-width: 46em; }
+.faq code, .cell code { font-family: var(--mono); font-size: .92em; color: var(--ink); }
+footer { border-top: 1px solid var(--line); padding: 30px 0 50px; color: var(--ink-3); font-size: 14px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+footer a { color: var(--ink-2); }
+@media (max-width: 880px) {
+  .hero { grid-template-columns: 1fr; padding-top: 28px; }
+  .grid { grid-template-columns: 1fr; }
+  nav a:not(:last-child) { display: none; }
+  td:nth-child(2) { display: none; } th:nth-child(2) { display: none; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <a class="brand" href="./"><img src="favicon.svg" alt="" width="28" height="28">Agent Office</a>
+    <nav aria-label="Main">
+      <a href="#features">Features</a>
+      <a href="#tools">Supported tools</a>
+      <a href="#faq">FAQ</a>
+      <a href="https://github.com/zaferyalcin/agent-office">GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    <div class="hero">
+      <div>
+        <p class="eyebrow">Free and open source &middot; MIT</p>
+        <h1>See every AI coding agent on your computer, <em>in one place</em>.</h1>
+        <p class="lede">Agent Office is a local dashboard for Claude Code, Codex, Gemini CLI and Antigravity. It shows what each agent and subagent is doing, which one is stuck, how many tokens it used and exactly when your usage limits reset.</p>
+        <div class="install">
+          <code id="cmd">npx @zaferyalcin/agent-office</code>
+          <button type="button" id="copy" aria-label="Copy the install command">Copy</button>
+        </div>
+        <p class="sub">Node 18 or newer. Try it on made-up data first with <code>--demo</code>.</p>
+        <div class="cta">
+          <a class="btn primary" href="https://github.com/zaferyalcin/agent-office">View on GitHub</a>
+          <a class="btn" href="https://www.npmjs.com/package/@zaferyalcin/agent-office">npm package</a>
+        </div>
+      </div>
+      <div class="status" aria-label="Example of the agent list">
+        <div class="ws">payments-api &middot; main, fix/retry</div>
+        <div class="row"><span class="dot" style="background:var(--working)"></span><span>Refactor retry queue<br><span class="who">Claude Code &middot; Opus</span></span><span class="st w">working</span></div>
+        <div class="row"><span class="dot" style="background:var(--working)"></span><span>&nbsp;&nbsp;&#8627; Write integration tests<br><span class="who">subagent &middot; Sonnet</span></span><span class="st w">working</span></div>
+        <div class="row"><span class="dot" style="background:var(--stalled)"></span><span>Migrate webhooks<br><span class="who">Codex &middot; GPT</span></span><span class="st s">waiting on you</span></div>
+        <div class="ws" style="margin-top:14px">mobile-app</div>
+        <div class="row"><span class="dot" style="background:var(--failed)"></span><span>Upgrade navigation<br><span class="who">Gemini CLI</span></span><span class="st f">failed</span></div>
+        <div class="row"><span class="dot" style="background:var(--ink-3)"></span><span>Fix login copy<br><span class="who">Antigravity</span></span><span class="st i">idle</span></div>
+      </div>
+    </div>
+
+    <figure class="shot">
+      <video controls preload="none" poster="screenshot-office.png" width="1920" height="1080" aria-label="One-minute demo of Agent Office">
+        <source src="demo.mp4" type="video/mp4">
+      </video>
+    </figure>
+  </main>
+</div>
+
+<section id="features">
+  <div class="wrap">
+    <h2>What it answers</h2>
+    <p class="intro">Once you run more than one or two coding agents, they spread over terminals, projects and git worktrees, and each tool keeps its own logs. Agent Office reads those logs and puts the whole picture on one page. It changes nothing, needs no account and uses no tokens.</p>
+    <div class="grid">
+      <div class="cell"><h3>Which agents are working?</h3><p>Every session grouped by repository and branch, with its state, model, account and a 30-minute activity strip.</p></div>
+      <div class="cell"><h3>Which one is stuck?</h3><p>Agents waiting for input or a permission prompt, quiet for too long, or failed are flagged, with the reason.</p></div>
+      <div class="cell"><h3>Who started whom?</h3><p>Subagents fold under the agent that started them, and a topology map draws the lines live.</p></div>
+      <div class="cell"><h3>How many tokens?</h3><p>Usage per vendor and model for the last 5 hours, today and 7 days, with weekly charts and a daily summary.</p></div>
+      <div class="cell"><h3>When do my limits reset?</h3><p>5-hour and weekly windows per account, how much is left and the exact local reset time.</p></div>
+      <div class="cell"><h3>Is it still true?</h3><p>Every refresh re-checks live processes and folders, so closed sessions and deleted projects do not linger.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="tools">
+  <div class="wrap">
+    <h2>Supported tools</h2>
+    <p class="intro">Works on Windows, macOS and Linux. A tool that is not installed is simply skipped.</p>
+    <table>
+      <thead><tr><th>Tool</th><th>What it reads</th><th>Shows</th></tr></thead>
+      <tbody>
+        <tr><td><span class="tag" style="background:var(--anthropic)"></span>Claude Code</td><td>Session and subagent transcripts in <code>~/.claude/projects</code></td><td>Sessions, subagents, tokens, 5-hour and weekly limits per account</td></tr>
+        <tr><td><span class="tag" style="background:var(--anthropic)"></span>Claude (cloud)</td><td>Claude desktop app logs and folder grants</td><td>Project threads and Cowork tasks that run commands on your computer</td></tr>
+        <tr><td><span class="tag" style="background:var(--openai)"></span>OpenAI Codex CLI</td><td><code>~/.codex/sessions</code></td><td>Sessions, tokens, rate limits with reset times</td></tr>
+        <tr><td><span class="tag" style="background:var(--google)"></span>Gemini CLI</td><td><code>~/.gemini/tmp</code> chats</td><td>Sessions and tokens per project</td></tr>
+        <tr><td><span class="tag" style="background:var(--google)"></span>Google Antigravity</td><td>agy transcripts and conversation index</td><td>Conversations, subagents, quota per account</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section id="faq" class="faq">
+  <div class="wrap">
+    <h2>Questions</h2>
+    <details><summary>How do I see all my running Claude Code sessions in one place?</summary><p>Run <code>npx @zaferyalcin/agent-office</code>. It reads the session logs Claude Code already writes and lists every session and subagent by project, with its state, model, tokens and last action.</p></details>
+    <details><summary>How can I check my Claude Code usage limit and when it resets?</summary><p>The limits cards show the 5-hour and weekly windows for each Claude account, how much is left, and the exact local reset time when the tool reports it. Several accounts get one card each.</p></details>
+    <details><summary>Does it use tokens or send my data anywhere?</summary><p>No. It only reads local log files and serves the page on your own machine. The only network call is an optional anonymous version check, which you can turn off.</p></details>
+    <details><summary>Can I monitor Codex, Gemini CLI and Antigravity at the same time?</summary><p>Yes. All supported tools show up side by side, grouped by the project they work in, with usage per vendor and model.</p></details>
+    <details><summary>Can I try it without showing my own projects?</summary><p>Start it with <code>--demo</code>. It runs on generated fictional data and touches no real files.</p></details>
+  </div>
+</section>
+
+<div class="wrap">
+  <footer>
+    <span>Agent Office &middot; MIT license &middot; not affiliated with Anthropic, OpenAI or Google.</span>
+    <span><a href="https://github.com/zaferyalcin/agent-office">GitHub</a> &middot; <a href="https://www.npmjs.com/package/@zaferyalcin/agent-office">npm</a> &middot; <a href="https://github.com/zaferyalcin/agent-office/issues">Issues</a></span>
+  </footer>
+</div>
+
+<script>
+document.getElementById('copy').addEventListener('click', function () {
+  var b = this;
+  navigator.clipboard.writeText(document.getElementById('cmd').textContent).then(function () {
+    b.textContent = 'Copied';
+    setTimeout(function () { b.textContent = 'Copy'; }, 1600);
+  });
+});
+</script>
+</body>
+</html>

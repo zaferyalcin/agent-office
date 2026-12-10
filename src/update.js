@@ -38,7 +38,8 @@ class UpdateChecker {
   constructor(opts) {
     opts = opts || {};
     this.current = opts.current || require('../package.json').version;
-    this.fetch = opts.fetch || (typeof fetch === 'function' ? fetch : null);
+    // An explicit null turns the check off (tests rely on it never reaching the network).
+    this.fetch = opts.fetch !== undefined ? opts.fetch : (typeof fetch === 'function' ? fetch : null);
     this.root = opts.root || path.resolve(__dirname, '..');
     this.latest = null; this.url = null; this.checked = 0; this.timer = null;
   }
