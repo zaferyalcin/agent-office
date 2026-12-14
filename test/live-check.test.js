@@ -35,6 +35,26 @@ test('desktop app usage gives one card per Claude account, named when the accoun
   fs.rmSync(root, { recursive: true, force: true });
 });
 
+test('an old desktop reading drops rolled-over windows and shows why the usage check is not updating it', () => {
+  const root = tmp(), data = path.join(root, 'app'), projects = path.join(root, '.claude', 'projects');
+  fs.mkdirSync(data, { recursive: true }); fs.mkdirSync(projects, { recursive: true });
+  const now = Date.now();
+  fs.writeFileSync(path.join(data, 'plan-usage-history.json'), JSON.stringify({ version: 2, samples: [
+    { t: now - 3 * 24 * 60 * MIN, org: 'org-aaaa-1111', u: { fh: 12, sd: 56 } },
+  ] }));
+  const credFile = path.join(root, 'creds.json');
+  fs.writeFileSync(credFile, JSON.stringify({ claudeAiOauth: { accessToken: 'tok', expiresAt: now - 60 * MIN, organizationUuid: 'org-aaaa-1111' } }));
+  const cc = new ClaudeCode({ root: projects, appData: data, credFile, quota: 'oauth', fetchUsage: () => assert.fail('no request with an expired token') });
+  cc.configFile = path.join(root, 'claude.json');
+  const q = cc.quotas(now);
+  assert.strictEqual(q.length, 1);
+  assert.strictEqual(q[0].source, 'desktop');
+  assert.strictEqual(q[0].stale, true);
+  assert.strictEqual(q[0].error_code, 'expired');
+  assert.deepStrictEqual(q[0].windows.map((w) => [w.window, w.left_pct, w.note]), [['5h', null, 'reset'], ['week', 44, undefined]]);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
 test('running-process registry marks live and closed Claude Code sessions', () => {
   const root = tmp(), projects = path.join(root, '.claude', 'projects'), sessions = path.join(root, '.claude', 'sessions');
   const pdir = path.join(projects, 'C--work');
