@@ -45,7 +45,7 @@
   "@type": "FAQPage",
   "mainEntity": [
     { "@type": "Question", "name": "How do I see all my running Claude Code sessions in one place?",
-      "acceptedAnswer": { "@type": "Answer", "text": "Run npx @zaferyalcin/agent-office. It reads the session logs Claude Code already writes and lists every session and subagent by project, with its state, model, tokens and last action." } },
+      "acceptedAnswer": { "@type": "Answer", "text": "Run npx @zaferyalcin/agent-office@latest. It reads the session logs Claude Code already writes and lists every session and subagent by project, with its state, model, tokens and last action." } },
     { "@type": "Question", "name": "How can I check my Claude Code usage limit and when it resets?",
       "acceptedAnswer": { "@type": "Answer", "text": "Agent Office shows the 5-hour and weekly windows for each Claude account, how much is left, and the exact local reset time when the tool reports it." } },
     { "@type": "Question", "name": "Does Agent Office use tokens or send my data anywhere?",
@@ -148,7 +148,7 @@ footer a { color: var(--ink-2); }
         <h1>See every AI coding agent on your computer, <em>in one place</em>.</h1>
         <p class="lede">Agent Office is a local dashboard for Claude Code, Codex, Gemini CLI and Antigravity. It shows what each agent and subagent is doing, which one is stuck, how many tokens it used and exactly when your usage limits reset.</p>
         <div class="install">
-          <code id="cmd">npx @zaferyalcin/agent-office</code>
+          <code id="cmd">npx @zaferyalcin/agent-office@latest</code>
           <button type="button" id="copy" aria-label="Copy the install command">Copy</button>
         </div>
         <p class="sub">Node 18 or newer. Try it on made-up data first with <code>--demo</code>.</p>
@@ -211,7 +211,7 @@ footer a { color: var(--ink-2); }
 <section id="faq" class="faq">
   <div class="wrap">
     <h2>Questions</h2>
-    <details><summary>How do I see all my running Claude Code sessions in one place?</summary><p>Run <code>npx @zaferyalcin/agent-office</code>. It reads the session logs Claude Code already writes and lists every session and subagent by project, with its state, model, tokens and last action.</p></details>
+    <details><summary>How do I see all my running Claude Code sessions in one place?</summary><p>Run <code>npx @zaferyalcin/agent-office@latest</code>. It reads the session logs Claude Code already writes and lists every session and subagent by project, with its state, model, tokens and last action.</p></details>
     <details><summary>How can I check my Claude Code usage limit and when it resets?</summary><p>The limits cards show the 5-hour and weekly windows for each Claude account, how much is left, and the exact local reset time when the tool reports it. Several accounts get one card each.</p></details>
     <details><summary>Does it use tokens or send my data anywhere?</summary><p>No. It only reads local log files and serves the page on your own machine. The only network call is an optional anonymous version check, which you can turn off.</p></details>
     <details><summary>Can I monitor Codex, Gemini CLI and Antigravity at the same time?</summary><p>Yes. All supported tools show up side by side, grouped by the project they work in, with usage per vendor and model.</p></details>
