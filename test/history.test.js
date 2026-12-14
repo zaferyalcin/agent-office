@@ -222,7 +222,14 @@ test('Collector.history() and Collector.report() compute 7-day totals, roll up c
   // Report default (today)
   const rep = col.report(null, T0);
   assert.strictEqual(rep.day, hist.days[6]);
-  assert.deepStrictEqual(rep.totals, { tokens: 1_740_000, agents: 2, workspaces: 2, failed: 1, done: 0, active: 1 });
+  const { cost, unpriced, ...counts } = rep.totals;
+  assert.deepStrictEqual(counts, { tokens: 1_740_000, agents: 2, workspaces: 2, failed: 1, done: 0, active: 1 });
+  // opus 1.24 + sonnet 1.85 + haiku 0.0064 (alpha tree) + gpt-5-codex 0.55 (beta), all at API list prices
+  assert.ok(Math.abs(cost - 3.6464) < 1e-9, 'report cost ' + cost);
+  assert.strictEqual(unpriced, 0);
+  const alpha = rep.workspaces.find((w) => w.name === 'alpha');
+  assert.ok(Math.abs(alpha.agents[0].cost - 3.0964) < 1e-9);
+  assert.ok(rep.markdown.includes('~$3.10'));
   assert.strictEqual(rep.workspaces[0].name, 'alpha');
   assert.strictEqual(rep.workspaces[0].agents[0].tokens, 1_400_000);
   assert.strictEqual(rep.workspaces[0].agents[0].children, 2);

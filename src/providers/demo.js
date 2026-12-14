@@ -1490,3 +1490,12 @@ class DemoProvider {
 }
 
 module.exports = DemoProvider;
+// Made-up prices for the demo's made-up models, so the demo can show a cost for every agent.
+// Used only in demo mode; real models are priced from src/pricing.js.
+DemoProvider.PRICES = {
+  'gpt-5.5-codex': { in: 5, cache: 0.5, out: 30 },
+  'gpt-5.5-mini': { in: 0.75, cache: 0.075, out: 4.5 },
+  'gemini-4-pro': { in: 4, cache: 0.2, out: 20 },
+  'gemini-4-flash': { in: 0.75, cache: 0.075, out: 3.75 },
+  'gemini-4-neon': { in: 2, cache: 0.2, out: 12 },
+};

@@ -1304,6 +1304,7 @@ export function mount(host, api) {
       rows = '<li class="st-feed-empty"><span>' + esc(api.t('insp.loading')) + '</span></li>';
     }
     const taskText = (taskExpanded && hasFeed && feed.task_full) ? feed.task_full : s.task;
+    const cost = api.costView ? api.costView(kids.length ? (s.cost_tree || s.cost) : s.cost) : { text: '', tip: '' };
     const h = '<header><span class="dot ' + esc(s.state) + '"></span><h3>' + esc(s.label || s.name) + '</h3><button class="btn small" data-close>' + esc(api.t('studio.close')) + '</button></header>' +
       '<p class="st-state ' + esc(s.state) + '">' + esc(api.t('state.' + s.state) + (s.state_why ? ': ' + s.state_why : '')) + '</p>' +
       (taskText ? '<p class="st-task' + (taskExpanded ? ' open' : '') + '" role="button" tabindex="0" aria-expanded="' + taskExpanded + '" data-toggle-task>' + CHEV + '<span class="st-task-txt">' + esc(taskText) + '</span></p>' : '') +
@@ -1311,7 +1312,8 @@ export function mount(host, api) {
       (s.user ? '<div><dt>' + esc(api.t('insp.user')) + '</dt><dd>' + esc(s.user) + '</dd></div>' : '') +
       (parent ? '<div><dt>' + esc(api.t('insp.parent')) + '</dt><dd><a href="#" data-goto="' + esc(parent.id) + '">' + esc(parent.label || parent.name) + '</a></dd></div>' : '') +
       (kids.length ? '<div><dt>' + esc(api.t('insp.children')) + '</dt><dd>' + kids.length + '</dd></div>' : '') +
-      '<div><dt>' + esc(api.t('insp.tokens')) + '</dt><dd>' + esc(api.num(s.tokens.in + s.tokens.cache + s.tokens.out)) + '</dd></div></dl>' +
+      '<div><dt>' + esc(api.t('insp.tokens')) + '</dt><dd>' + esc(api.num(s.tokens.in + s.tokens.cache + s.tokens.out)) + '</dd></div>' +
+      (cost.text ? '<div><dt>' + esc(api.t(kids.length ? 'insp.costTree' : 'insp.cost')) + '</dt><dd title="' + esc(cost.tip) + '">' + esc(cost.text) + '</dd></div>' : '') + '</dl>' +
       '<h4>' + esc(api.t('studio.feed')) + '</h4><ul class="st-feed">' + rows + '</ul>' +
       '<button class="btn" data-open="' + esc(s.id) + '">' + esc(api.t('studio.open')) + '</button>';
     if (card._h !== h) {

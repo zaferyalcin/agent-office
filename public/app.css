@@ -472,6 +472,9 @@ label.tog { display: inline-flex; gap: 6px; align-items: center; color: var(--in
 .row-act-btn:hover, .row-act-btn:focus-visible { color: var(--ink); background: var(--panel); border-color: var(--line); }
 .fact-model { max-width: 156px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fact-time { color: var(--ink-3); white-space: nowrap; }
+.fact-cost { color: var(--ink-2); font-weight: 550; white-space: nowrap; font-variant-numeric: tabular-nums; cursor: help; }
+.details-grid dd.cost { font-variant-numeric: tabular-nums; }
+.vsub.vcost { margin-top: -2px; cursor: help; }
 .fact-time.stalled { color: var(--stalled); font-weight: 550; }
 
 /* expanded row details */
@@ -980,6 +983,7 @@ kbd { font: 11px var(--sans); border: 1px solid var(--line); border-radius: 4px;
 }
 .rep-agent-tool { max-width: 210px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rep-agent-tok { color: var(--ink-2); font-weight: 550; }
+.rep-agent-cost, .rep-ws-cost { color: var(--ink-2); font-variant-numeric: tabular-nums; cursor: help; }
 .rep-agent-task {
   font-size: var(--fs-1); color: var(--ink-3);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;

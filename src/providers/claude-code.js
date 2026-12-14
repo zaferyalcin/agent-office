@@ -151,12 +151,15 @@ class Session {
     if (msg.model && msg.model !== '<synthetic>') {
       this.steps++;
       const u = msg.usage || {};
-      const tin = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0), tc = u.cache_read_input_tokens || 0, tout = u.output_tokens || 0;
+      const cw = u.cache_creation_input_tokens || 0, tin = (u.input_tokens || 0) + cw, tc = u.cache_read_input_tokens || 0, tout = u.output_tokens || 0;
+      // cache writes are priced by how long they live; without the split they count as 5-minute writes
+      const cc = u.cache_creation || {}, cw1h = Math.min(cw, cc.ephemeral_1h_input_tokens || 0), cw5 = cw - cw1h;
       if (tin || tc || tout) {
         const m = this.models[msg.model] || (this.models[msg.model] = { in: 0, cache: 0, out: 0 });
         m.in += tin; m.cache += tc; m.out += tout;
+        if (cw) { m.cw5 = (m.cw5 || 0) + cw5; m.cw1h = (m.cw1h || 0) + cw1h; }
         this.tokens.in += tin; this.tokens.cache += tc; this.tokens.out += tout;
-        this.samples.add(ts, msg.model, tin, tc, tout);
+        this.samples.add(ts, msg.model, tin, tc, tout, cw5, cw1h);
       }
     }
     this.stopReason(msg);

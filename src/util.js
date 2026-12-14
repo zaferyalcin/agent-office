@@ -118,12 +118,16 @@ function vendorOf(model) {
   return 'other';
 }
 
-// Rolling token samples kept per session: [ts, model, total, in, cache, out]. Only the last `keepMs` are kept.
+// Rolling token samples kept per session: [ts, model, total, in, cache, out, cw5?, cw1h?]. Only the last `keepMs`
+// are kept. `in` includes cache writes; cw5 and cw1h (5-minute and 1-hour cache writes) are the parts of it that a
+// vendor prices differently, added only when known.
 class Samples {
   constructor() { this.list = []; }
-  add(ts, model, tin, tcache, tout) {
+  add(ts, model, tin, tcache, tout, cw5, cw1h) {
     if (!ts) return;
-    this.list.push([ts, model || 'unknown', tin + tcache + tout, tin, tcache, tout]);
+    const x = [ts, model || 'unknown', tin + tcache + tout, tin, tcache, tout];
+    if (cw5 || cw1h) x.push(cw5 || 0, cw1h || 0);
+    this.list.push(x);
   }
   prune(from) {
     if (!this.list.length || this.list[0][0] >= from) return;

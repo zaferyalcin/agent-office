@@ -4,6 +4,7 @@ const { MIN, HOUR, DAY, vendorOf, short } = require('./util');
 const { deriveState, ageFailed, liftParents, markSuperseded, traceFailReason } = require('./state');
 const { resolveWorkspace } = require('./workspace');
 const { QuotaHistory } = require('./history');
+const { Pricing, PRICES_CHECKED } = require('./pricing');
 
 const PROVIDER_LOADERS = {
   'claude-code': () => require('./providers/claude-code'),
@@ -32,6 +33,11 @@ class Collector {
         this.providers.push(new Provider(c));
       }
     }
+    const userPrices = this.cfg.prices && typeof this.cfg.prices === 'object' && !Array.isArray(this.cfg.prices) ? this.cfg.prices : {};
+    const demoPrices = this.demo ? (require('./providers/demo').PRICES || {}) : {};
+    this.pricing = new Pricing({ ...demoPrices, ...userPrices });
+    this.customPrices = Object.keys(userPrices).length > 0;
+    this.sampleCosts = new WeakMap(); // sample row -> USD (or null when its model has no price)
     this.cache = null; this.cacheTs = 0; this.busy = false;
     this.byId = new Map();
     this.failReasons = new Map(); // id -> { last, reason }
@@ -116,6 +122,7 @@ class Collector {
         if (x[0] >= rateFrom) rate += x[2];
       }
       s.activity = act; s.rate_per_min = Math.round(rate / 5);
+      s.cost = this.sessionCost(s);
       s.vendor = vendorOf(s.model);
       if (!s.label) s.label = labelFor(s);
       s.workspace = s.ws ? s.ws.id : '';
@@ -156,8 +163,13 @@ class Collector {
       if (done.has(s.id) || d > 40) return s;
       done.add(s.id);
       const t = { in: s.tokens.in, cache: s.tokens.cache, out: s.tokens.out }; let r = s.rate_per_min;
-      for (const c of s.children) { const k = roll(byId.get(c), d + 1); t.in += k.tokens_tree.in; t.cache += k.tokens_tree.cache; t.out += k.tokens_tree.out; r += k.rate_per_min_tree; }
-      s.tokens_tree = t; s.rate_per_min_tree = r; return s;
+      const cost = { usd: s.cost.usd, unpriced: s.cost.unpriced, unpriced_models: [...s.cost.unpriced_models] };
+      for (const c of s.children) {
+        const k = roll(byId.get(c), d + 1); t.in += k.tokens_tree.in; t.cache += k.tokens_tree.cache; t.out += k.tokens_tree.out; r += k.rate_per_min_tree;
+        cost.usd += k.cost_tree.usd; cost.unpriced += k.cost_tree.unpriced;
+        for (const m of k.cost_tree.unpriced_models) if (!cost.unpriced_models.includes(m)) cost.unpriced_models.push(m);
+      }
+      s.tokens_tree = t; s.rate_per_min_tree = r; s.cost_tree = cost; return s;
     };
     for (const s of sessions) roll(s, 0);
     const workspaces = this.groupWorkspaces(sessions, byId);
@@ -177,12 +189,13 @@ class Collector {
     const state = {
       now, version: 3, app: { name: 'Agent Office', version: require('../package.json').version },
       can_open: this.canOpen, quota_warn_pct: warn,
+      pricing: { checked: PRICES_CHECKED, custom: this.customPrices },
       providers: provInfo, sessions: out, workspaces, usage, quotas: outQuotas,
       totals: {
         working: out.filter((s) => s.state === 'working').length,
         idle: out.filter((s) => s.state === 'idle').length,
         stalled: out.filter((s) => s.state === 'stalled').map((s) => s.id),
-        tokens_today: usage.today, rate_per_min: roots.reduce((n, s) => n + s.rate_per_min_tree, 0),
+        tokens_today: usage.today, cost_today: usage.cost_today, unpriced_today: usage.unpriced_today, rate_per_min: roots.reduce((n, s) => n + s.rate_per_min_tree, 0),
         sessions: out.length,
       },
     };
@@ -227,7 +240,7 @@ class Collector {
     const dayStart = day.getTime(), h5 = now - 5 * HOUR, week = now - 7 * DAY;
     const BIN = 10 * MIN, NB = 36, binStart = Math.floor((now - 6 * HOUR) / BIN) * BIN;
     const vendors = new Map();
-    let today = 0;
+    let today = 0, costToday = 0, unpricedToday = 0;
     for (const s of sessions) {
       if (!s.samples) continue;
       for (const x of s.samples.list) {
@@ -235,12 +248,17 @@ class Collector {
         if (ts < week) continue;
         const v = vendorOf(model);
         let V = vendors.get(v);
-        if (!V) { V = { vendor: v, label: VENDOR_LABEL[v] || v, today: 0, h5: 0, week: 0, models: new Map(), series: new Array(NB).fill(0), tools: new Set() }; vendors.set(v, V); }
+        if (!V) { V = { vendor: v, label: VENDOR_LABEL[v] || v, today: 0, h5: 0, week: 0, usd_today: 0, usd_h5: 0, usd_week: 0, models: new Map(), series: new Array(NB).fill(0), tools: new Set() }; vendors.set(v, V); }
         let M = V.models.get(model);
-        if (!M) { M = { model, today: 0, h5: 0, week: 0, in: 0, cache: 0, out: 0, tools: new Set() }; V.models.set(model, M); }
-        V.week += tot; M.week += tot; V.tools.add(s.tool); M.tools.add(s.tool);
-        if (ts >= h5) { V.h5 += tot; M.h5 += tot; }
-        if (ts >= dayStart) { V.today += tot; M.today += tot; M.in += tin; M.cache += tc; M.out += tout; today += tot; }
+        if (!M) { M = { model, today: 0, h5: 0, week: 0, in: 0, cache: 0, out: 0, usd_today: 0, usd_h5: 0, usd_week: 0, priced: true, tools: new Set() }; V.models.set(model, M); }
+        const usd = this.sampleUsd(x), c = usd || 0;
+        if (usd == null && tot) M.priced = false;
+        V.week += tot; M.week += tot; V.usd_week += c; M.usd_week += c; V.tools.add(s.tool); M.tools.add(s.tool);
+        if (ts >= h5) { V.h5 += tot; M.h5 += tot; V.usd_h5 += c; M.usd_h5 += c; }
+        if (ts >= dayStart) {
+          V.today += tot; M.today += tot; M.in += tin; M.cache += tc; M.out += tout; today += tot;
+          V.usd_today += c; M.usd_today += c; costToday += c; if (usd == null) unpricedToday += tot;
+        }
         const b = Math.floor((ts - binStart) / BIN); if (b >= 0 && b < NB) V.series[b] += tot;
       }
     }
@@ -248,7 +266,42 @@ class Collector {
       ...V, tools: [...V.tools],
       models: [...V.models.values()].map((M) => ({ ...M, tools: [...M.tools] })).sort((a, b) => b.week - a.week),
     })).sort((a, b) => b.week - a.week);
-    return { today, vendors: list, bin_min: 10, bin_start: binStart };
+    return { today, cost_today: costToday, unpriced_today: unpricedToday, vendors: list, bin_min: 10, bin_start: binStart };
+  }
+
+  // USD for one sample row, cached per row (rows are kept by the providers between scans)
+  sampleUsd(x) {
+    let c = this.sampleCosts.get(x);
+    if (c === undefined) {
+      c = this.pricing.cost(x[1], x[3] || 0, x[4] || 0, x[5] || 0, x[6] || 0, x[7] || 0, x[0]);
+      this.sampleCosts.set(x, c);
+    }
+    return c;
+  }
+
+  // Estimated cost of a session at API list prices. Each sampled request is priced on its own (so long-prompt
+  // and dated prices apply); tokens the samples no longer hold are priced from the per-model totals.
+  sessionCost(s) {
+    let usd = 0, unpriced = 0;
+    const missing = new Set(), seen = new Map();
+    const list = s.samples ? s.samples.list : [];
+    for (const x of list) {
+      const c = this.sampleUsd(x);
+      if (c == null) { if (x[2]) { unpriced += x[2]; missing.add(x[1]); } } else usd += c;
+      let k = seen.get(x[1]);
+      if (!k) { k = { in: 0, cache: 0, out: 0, cw5: 0, cw1h: 0 }; seen.set(x[1], k); }
+      k.in += x[3] || 0; k.cache += x[4] || 0; k.out += x[5] || 0; k.cw5 += x[6] || 0; k.cw1h += x[7] || 0;
+    }
+    let models = s.models && typeof s.models === 'object' ? s.models : {};
+    if (!Object.keys(models).length && !list.length && s.model && s.tokens) models = { [s.model]: s.tokens };
+    for (const m of Object.keys(models)) {
+      const t = models[m] || {}, k = seen.get(m) || { in: 0, cache: 0, out: 0, cw5: 0, cw1h: 0 };
+      const rin = Math.max(0, (t.in || 0) - k.in), rc = Math.max(0, (t.cache || 0) - k.cache), ro = Math.max(0, (t.out || 0) - k.out);
+      if (!rin && !rc && !ro) continue;
+      const c = this.pricing.cost(m, rin, rc, ro, Math.max(0, (t.cw5 || 0) - k.cw5), Math.max(0, (t.cw1h || 0) - k.cw1h), s.last || s.started);
+      if (c == null) { unpriced += rin + rc + ro; missing.add(m); } else usd += c;
+    }
+    return { usd, unpriced, unpriced_models: [...missing] };
   }
 
   sessionDir(id) {
@@ -289,9 +342,10 @@ class Collector {
         V.total += tot;
 
         let R = rootMap.get(root.id);
-        if (!R) { R = { s: root, tokens: new Array(7).fill(0), total: 0 }; rootMap.set(root.id, R); }
+        if (!R) { R = { s: root, tokens: new Array(7).fill(0), total: 0, usd: 0 }; rootMap.set(root.id, R); }
         R.tokens[idx] += tot;
         R.total += tot;
+        R.usd += this.sampleUsd(x) || 0;
       }
     }
 
@@ -310,6 +364,7 @@ class Collector {
         model: r.s.model,
         tokens: r.tokens,
         total: r.total,
+        cost: r.usd,
       }));
 
     let quota;
@@ -340,7 +395,7 @@ class Collector {
     const rootAgg = new Map();
     const getAgg = (root) => {
       let a = rootAgg.get(root.id);
-      if (!a) { a = { root, tokens: 0, children: 0, activeOnDay: false }; rootAgg.set(root.id, a); }
+      if (!a) { a = { root, tokens: 0, usd: 0, unpriced: 0, children: 0, activeOnDay: false }; rootAgg.set(root.id, a); }
       return a;
     };
 
@@ -356,15 +411,17 @@ class Collector {
         agg.activeOnDay = true;
         if (!tot) continue;
         agg.tokens += tot;
+        const usd = this.sampleUsd(x);
+        if (usd == null) agg.unpriced += tot; else agg.usd += usd;
         const v = vendorOf(model);
         let V = vendorMap.get(v);
-        if (!V) { V = { vendor: v, label: VENDOR_LABEL[v] || v, tokens: 0 }; vendorMap.set(v, V); }
-        V.tokens += tot;
+        if (!V) { V = { vendor: v, label: VENDOR_LABEL[v] || v, tokens: 0, cost: 0 }; vendorMap.set(v, V); }
+        V.tokens += tot; V.cost += usd || 0;
       }
     }
 
     const wsMap = new Map();
-    let totalTokens = 0, totalAgents = 0, failed = 0, done = 0, active = 0;
+    let totalTokens = 0, totalCost = 0, totalUnpriced = 0, totalAgents = 0, failed = 0, done = 0, active = 0;
 
     for (const agg of rootAgg.values()) {
       const r = agg.root;
@@ -372,7 +429,7 @@ class Collector {
       const wsId = r.ws ? r.ws.id : '~';
       const wsName = r.ws ? r.ws.name : 'Unknown folder';
       let w = wsMap.get(wsId);
-      if (!w) { w = { id: wsId, name: wsName, tokens: 0, agents: [] }; wsMap.set(wsId, w); }
+      if (!w) { w = { id: wsId, name: wsName, tokens: 0, cost: 0, agents: [] }; wsMap.set(wsId, w); }
       const agent = {
         id: r.id,
         label: r.label,
@@ -384,12 +441,14 @@ class Collector {
         first: r.started || 0,
         last: r.last || 0,
         tokens: agg.tokens,
+        cost: agg.usd,
+        unpriced: agg.unpriced,
         children: agg.children,
         why: r.state === 'failed' ? (r.state_why || '') : '',
       };
       w.agents.push(agent);
-      w.tokens += agg.tokens;
-      totalTokens += agg.tokens;
+      w.tokens += agg.tokens; w.cost += agg.usd;
+      totalTokens += agg.tokens; totalCost += agg.usd; totalUnpriced += agg.unpriced;
       totalAgents++;
       if (r.state === 'failed') failed++;
       else if (r.state === 'done') done++;
@@ -402,7 +461,7 @@ class Collector {
     }).sort((a, b) => (b.tokens - a.tokens) || (b.agents.length - a.agents.length));
 
     const by_vendor = [...vendorMap.values()].sort((a, b) => (b.tokens - a.tokens) || a.vendor.localeCompare(b.vendor));
-    const totals = { tokens: totalTokens, agents: totalAgents, workspaces: workspaces.length, failed, done, active };
+    const totals = { tokens: totalTokens, cost: totalCost, unpriced: totalUnpriced, agents: totalAgents, workspaces: workspaces.length, failed, done, active };
     const markdown = buildReportMarkdown(day, totals, workspaces);
 
     return { day, totals, by_vendor, workspaces, markdown };
@@ -459,13 +518,20 @@ function fmtTokens(n) {
   if (n >= 1e3) return (n / 1e3).toFixed(1).replace(/\.0$/, '') + 'k';
   return String(Math.round(n));
 }
+function fmtUsd(n) {
+  n = n || 0;
+  if (n > 0 && n < 0.01) return '<$0.01';
+  if (n >= 1000) return '$' + Math.round(n).toLocaleString('en-US');
+  return '$' + n.toFixed(2);
+}
 function buildReportMarkdown(day, totals, workspaces) {
   const lines = [
     '# Agent Office daily summary, ' + day,
     '',
     'Totals: ' + fmtTokens(totals.tokens) + ' tokens across ' + totals.agents + ' agent' + (totals.agents === 1 ? '' : 's') +
       ' in ' + totals.workspaces + ' workspace' + (totals.workspaces === 1 ? '' : 's') +
-      ' (' + totals.active + ' active, ' + totals.done + ' done, ' + totals.failed + ' failed).',
+      ' (' + totals.active + ' active, ' + totals.done + ' done, ' + totals.failed + ' failed).' +
+      (totals.cost > 0 ? ' Estimated cost at API prices: ' + fmtUsd(totals.cost) + (totals.unpriced ? ' plus tokens from models with no known price' : '') + '.' : ''),
   ];
   if (!workspaces.length) {
     lines.push('', 'No agent activity recorded for this day.');
@@ -476,7 +542,7 @@ function buildReportMarkdown(day, totals, workspaces) {
     for (const a of w.agents) {
       const meta = a.model ? a.tool + ', ' + a.model : a.tool;
       const stateTxt = a.state === 'failed' && a.why ? a.state + ' (' + a.why + ')' : a.state;
-      let bullet = '- **' + a.label + '** (' + meta + '): ' + stateTxt + ', ' + fmtTokens(a.tokens) + ' tokens.';
+      let bullet = '- **' + a.label + '** (' + meta + '): ' + stateTxt + ', ' + fmtTokens(a.tokens) + ' tokens' + (a.cost > 0 ? ', ~' + fmtUsd(a.cost) : '') + '.';
       if (a.task) bullet += ' Task: ' + a.task;
       lines.push(bullet);
     }
@@ -518,4 +584,4 @@ function mergeLooseFolders(sessions) {
 }
 function prefixOf(pid) { return { 'claude-code': 'cc:', antigravity: 'ag:', codex: 'cx:', 'gemini-cli': 'gc:' }[pid] || pid + ':'; }
 
-module.exports = { Collector, VENDOR_LABEL, labelFor, formatLocalDay, fmtTokens };
+module.exports = { Collector, VENDOR_LABEL, labelFor, formatLocalDay, fmtTokens, fmtUsd };

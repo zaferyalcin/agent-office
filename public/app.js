@@ -103,6 +103,21 @@
     if (n >= 1e3) return (n / 1e3).toFixed(1) + ' k';
     return String(Math.round(n));
   }
+  // estimated cost at API list prices, in US dollars
+  function money(usd) {
+    usd = usd || 0;
+    if (usd <= 0) return '$0';
+    if (usd < 0.01) return '<$0.01';
+    if (usd < 1000) return '$' + usd.toFixed(2);
+    return '$' + Math.round(usd).toLocaleString('en-US');
+  }
+  // text and tooltip for a cost { usd, unpriced, unpriced_models }; empty text when there is nothing to show
+  function costView(c) {
+    if (!c || (!c.usd && !c.unpriced)) return { text: '', tip: '' };
+    const lines = [t('cost.tip')];
+    if (c.unpriced) lines.push(t(c.usd ? 'cost.partly' : 'cost.unpriced', { models: (c.unpriced_models || []).join(', ') }));
+    return { text: c.usd ? money(c.usd) + (c.unpriced ? '+' : '') : '–', tip: lines.join('\n') };
+  }
   function dur(ms) {
     ms = Math.max(0, ms || 0);
     const s = Math.floor(ms / 1000), m = Math.floor(s / 60), h = Math.floor(m / 60), d = Math.floor(h / 24);
@@ -213,7 +228,7 @@
     // short label under the number, the full explanation in the tooltip
     const k = (v, key, cls) => '<div class="kpi' + (cls ? ' ' + cls : '') + '" title="' + esc(t(key + '.tip')) + '"><b>' + esc(v) + '</b><span>' + esc(t(key)) + '</span></div>';
     setHTML($('kpis'), k(T.working, 'kpi.working') + k(T.idle, 'kpi.idle') + k(T.stalled.length, 'kpi.stalled', T.stalled.length ? 'alert' : '') +
-      k(num(T.tokens_today), 'kpi.today') + k(num(T.rate_per_min), 'kpi.rate'));
+      k(num(T.tokens_today), 'kpi.today') + k(money(T.cost_today) + (T.unpriced_today ? '+' : ''), 'kpi.cost') + k(num(T.rate_per_min), 'kpi.rate'));
   }
   function renderChips() {
     const tools = S.data.providers.filter((p) => p.available && p.sessions);
@@ -661,6 +676,8 @@
     const tokTip = s.children && s.children.length && ownTok !== treeTok
       ? t('insp.tokens') + ': ' + num(ownTok) + ' · ' + t('insp.tokensTree') + ': ' + num(treeTok)
       : t('col.tokens.tip');
+    const cv = costView(s.cost_tree || s.cost), own = costView(s.cost);
+    const costTip = (s.children && s.children.length && own.text !== cv.text ? t('insp.cost') + ': ' + (own.text || '–') + ' · ' + t('insp.costTree') + ': ' + cv.text + '\n' : '') + cv.tip;
     const toolText = s.tool ? s.tool + (s.client && s.client !== 'cli' ? ' (' + s.client + ')' : '') : '';
     const mName = modelName(s.model);
     const branch = s.branch && s.branch !== 'HEAD' ? s.branch : '';
@@ -672,6 +689,7 @@
       detailCell('insp.folder', s.cwd ? mq(esc(s.cwd)) : '–', s.cwd || '', s.cwd ? '' : 'muted') +
       detailCell('insp.started', s.started ? esc(fullTime(s.started)) : '–', s.last ? t('insp.last') + ': ' + ago(s.last) : '', s.started ? '' : 'muted') +
       detailCell('insp.tokens', esc(tokVal), tokTip, '') +
+      detailCell('insp.cost', cv.text ? esc(cv.text) : '–', cv.text ? costTip : '', cv.text ? 'cost' : 'muted') +
       detailCell('col.beat', beat.length ? '<div class="beat ' + vClass(s.vendor) + '" title="' + esc(t('usage.beat')) + '">' + ticks + '</div>' : '–', beat.length ? t('usage.beat') : '', beat.length ? 'detail-beat' : 'muted') +
       '</dl>';
     const st = effState(s);
@@ -709,6 +727,7 @@
     const mName = modelName(s.model);
     const timeText = quietRight ? t('row.quietFor', { d: quietDur }) : dur(running);
     const timeTip = quietRight ? (s.started ? t('insp.started') + ': ' + fullTime(s.started) : '') : (ago(s.last) || t('col.running.tip'));
+    const cost = costView(s.cost_tree || s.cost);
     return '<div class="agent mqs ' + esc(st) + (depth ? ' child' : '') + (exp ? ' open' : '') + '" role="listitem" tabindex="0" aria-expanded="' + exp + '" data-id="' + esc(s.id) + '" aria-selected="' + (S.sel === s.id) + '"' + (depth ? ' style="--depth:' + depth + '"' : '') + '>' +
       '<span class="mark ' + esc(st) + '" title="' + esc(stateTxt) + '"><span class="sr">' + esc(stateTxt) + '</span></span>' +
       '<div class="who"><div class="agent-head"><b class="agent-name">' + mq(esc(title)) + '</b>' +
@@ -720,6 +739,7 @@
       '<div class="agent-facts">' +
       (canOpenSession(s) ? '<span class="row-acts">' + openBtnsHtml(s, 'row-act-btn') + '</span>' : '') +
       (mName ? '<span class="fact-model ' + vClass(s.vendor) + '" title="' + esc(s.model) + '">' + mq(esc(mName)) + '</span>' : '') +
+      (cost.text ? '<span class="fact-cost" title="' + esc(cost.tip) + '">' + esc(cost.text) + '</span>' : '') +
       '<span class="fact-time' + (quietRight ? ' stalled' : '') + '" title="' + esc(timeTip) + '">' + esc(timeText) + '</span>' +
       '</div>' +
       (exp ? rowDetails(s, stateTxt) : '') +
@@ -811,11 +831,13 @@
     const spark = V.series.map((v) => '<i style="height:' + (v ? Math.max(2, Math.round((v / max) * 34)) : 1) + 'px;' + (v ? '' : 'opacity:.25') + '"></i>').join('');
     let rows = '<div class="h">' + esc(t('usage.model')) + '</div><div class="h r">' + esc(t('usage.h5')) + '</div><div class="h r">' + esc(t('usage.today')) + '</div>';
     for (const M of V.models.slice(0, 12)) {
-      rows += '<div class="m mqs" title="' + esc(M.model) + '"><b>' + mq(esc(modelName(M.model))) + '</b><span>' + esc(t('usage.via', { t: M.tools.join(', ') })) + '</span></div>' +
+      const mTip = M.model + (M.usd_today ? '\n' + t('usage.costToday', { cost: money(M.usd_today) }) : '') + (M.priced === false ? '\n' + t('cost.unpriced', { models: M.model }) : '');
+      rows += '<div class="m mqs" title="' + esc(mTip) + '"><b>' + mq(esc(modelName(M.model))) + '</b><span>' + esc(t('usage.via', { t: M.tools.join(', ') })) + '</span></div>' +
         '<div class="r">' + esc(num(M.h5)) + '</div><div class="r">' + esc(num(M.today)) + '</div>';
     }
     return '<div class="card"><div class="vhead mqs"><h3 class="' + vClass(V.vendor) + '">' + mq(esc(t('usage.vendor', { v: V.label }))) + '</h3><span class="big">' + esc(num(V.today)) + '</span></div>' +
       '<div class="vsub"><span>' + esc(t('usage.spark')) + '</span><span>' + esc(t('usage.week')) + ': ' + esc(num(V.week)) + '</span></div>' +
+      (V.usd_week ? '<div class="vsub vcost" title="' + esc(t('cost.tip')) + '"><span>' + esc(t('usage.costToday', { cost: money(V.usd_today) })) + '</span><span>' + esc(t('usage.week')) + ': ' + esc(money(V.usd_week)) + '</span></div>' : '') +
       '<div class="spark ' + vClass(V.vendor) + '">' + spark + '</div><div class="models">' + rows + '</div></div>';
   }
 
@@ -839,7 +861,8 @@
       fact('insp.user', s.user || '', s.account) + fact('insp.branch', s.branch && s.branch !== 'HEAD' ? s.branch : '') +
       fact('insp.folder', s.cwd || '') + fact('insp.parent', parent ? parent.label || parent.name : '') +
       fact('insp.started', fullTime(s.started)) + fact('insp.last', ago(s.last), fullTime(s.last)) + fact('insp.steps', s.steps) +
-      fact('insp.tokens', tok(s.tokens)) + (s.children.length ? fact('insp.tokensTree', tok(s.tokens_tree)) + fact('insp.children', s.children.length) : '') + '</dl>';
+      fact('insp.tokens', tok(s.tokens)) + fact('insp.cost', costView(s.cost).text, costView(s.cost).tip) +
+      (s.children.length ? fact('insp.tokensTree', tok(s.tokens_tree)) + fact('insp.costTree', costView(s.cost_tree).text, costView(s.cost_tree).tip) + fact('insp.children', s.children.length) : '') + '</dl>';
     const tabs = [['activity', 'insp.activity'], ['files', 'insp.files'], ['result', 'insp.result']];
     h += '<div class="tabs" role="tablist">' + tabs.map(([id, k]) => '<button role="tab" data-tab="' + id + '" aria-selected="' + (S.tab === id) + '">' + esc(t(k)) + '</button>').join('') + '</div>';
     h += '<div id="tabBody">' + tabBody(s) + '</div>';
@@ -1389,6 +1412,7 @@
       '<p class="rep-summary-line">' + esc(t('rep.totals', { tokens: num(T.tokens), agents: T.agents, projects: T.workspaces })) + '</p>' +
       '<div class="rep-figures">' +
         '<div class="rep-fig"><b>' + esc(num(T.tokens)) + '</b><span>' + esc(t('rep.statTokens')) + '</span></div>' +
+        (T.cost ? '<div class="rep-fig" title="' + esc(t('cost.tip')) + '"><b>' + esc(money(T.cost) + (T.unpriced ? '+' : '')) + '</b><span>' + esc(t('rep.statCost')) + '</span></div>' : '') +
         '<div class="rep-fig"><b>' + esc(T.agents) + '</b><span>' + esc(t('rep.statAgents')) + '</span></div>' +
         '<div class="rep-fig"><b>' + esc(T.workspaces) + '</b><span>' + esc(t('rep.statProjects')) + '</span></div>' +
         '<div class="rep-fig done"><b>' + esc(T.done) + '</b><span>' + esc(t('rep.statDone')) + '</span></div>' +
@@ -1423,6 +1447,7 @@
               '<span class="rep-agent-meta">' +
                 '<span class="rep-agent-tool ' + vCls + '" title="' + esc(a.model || a.tool) + '">' + esc(toolModel) + '</span>' +
                 '<span class="rep-agent-tok">' + esc(num(a.tokens)) + '</span>' +
+                (a.cost ? '<span class="rep-agent-cost" title="' + esc(t('cost.tip')) + '">' + esc(money(a.cost) + (a.unpriced ? '+' : '')) + '</span>' : '') +
                 (range ? '<span title="' + esc(rangeTip) + '">' + esc(range) + '</span>' : '') +
               '</span>' +
             '</span>' +
@@ -1437,7 +1462,7 @@
             '<span class="rep-ws-chev" aria-hidden="true">' + CHEV + '</span>' +
             '<span class="rep-ws-name">' + esc(wsName) + '</span>' +
           '</span>' +
-          '<span class="rep-ws-meta"><span>' + esc(countLbl) + '</span><span class="rep-ws-tok">' + esc(num(w.tokens)) + '</span></span>' +
+          '<span class="rep-ws-meta"><span>' + esc(countLbl) + '</span><span class="rep-ws-tok">' + esc(num(w.tokens)) + '</span>' + (w.cost ? '<span class="rep-ws-cost">' + esc(money(w.cost)) + '</span>' : '') + '</span>' +
         '</button>' +
         (expanded ? '<div class="rep-agents" role="list">' + agentsHtml + '</div>' : '') +
       '</section>';
@@ -1772,7 +1797,7 @@
         if (S.view !== 'studio') { studioLoading = false; return; }
         $('studio').innerHTML = '';
         studio = mod.mount($('studio'), {
-          t, modelName, num, dur, now,
+          t, modelName, num, dur, now, costView,
           onOpen: (id) => { focusAgent(id); },
         });
         if (!studio) $('studio').innerHTML = '<div class="empty" style="padding:40px">' + esc(t('studio.nogl')) + '</div>';

@@ -4,7 +4,7 @@
 
 A local, read-only dashboard that shows every coding agent running on your computer (Claude Code, Codex, Gemini CLI and Antigravity), what each one is doing, and how much of your plan's limits is left.
 
-Monitor Claude Code, OpenAI Codex CLI, Gemini CLI and Google Antigravity sessions in one place: live status, subagents, token usage per model, and the exact time your 5-hour and weekly rate limits reset. Free, open source, no account, no tokens used. **Website:** [zaferyalcin.github.io/agent-office](https://zaferyalcin.github.io/agent-office/)
+Monitor Claude Code, OpenAI Codex CLI, Gemini CLI and Google Antigravity sessions in one place: live status, subagents, token usage and estimated cost per agent, and the exact time your 5-hour and weekly rate limits reset. Free, open source, no account, no tokens used. **Website:** [zaferyalcin.github.io/agent-office](https://zaferyalcin.github.io/agent-office/)
 
 ![Office view: workspaces, topology, usage and limits](docs/screenshot-office.png)
 
@@ -66,11 +66,11 @@ It does this by reading the log files the tools already write. It changes nothin
 
 - **Workspaces.** Agents are grouped by the project they work in: the git repository (all worktrees of one repository together) or the plain folder. Each workspace header shows its path, the branches in use, and how many agents are working or stalled.
 - **Accordion rows.** Workspace headers fold and unfold, and the choice is remembered. Each agent is one row; click it (or press Enter) to expand it in place and open its details on the right. Subagents fold under the agent that started them behind an "N subagents" button. Finished agents are hidden behind "Show N finished" so the list stays short.
-- **Each row** shows a short label for what the agent works on, its state, the tool and model, the account signed in to that tool, a one-bar-per-minute activity strip for the last 30 minutes, how long it has run, and its tokens including subagents.
-- **Details panel.** The full task, state with the reason ("quiet for 14 min", "waiting on 2 subagents"), folder, branch, start time, model calls and tokens, plus three tabs: a live activity log (prompts, tool calls with arguments, results and durations), the files the agent created or edited, and its last answer.
+- **Each row** shows a short label for what the agent works on, its state, the tool and model, the account signed in to that tool, a one-bar-per-minute activity strip for the last 30 minutes, how long it has run, its estimated cost, and its tokens including subagents.
+- **Details panel.** The full task, state with the reason ("quiet for 14 min", "waiting on 2 subagents"), folder, branch, start time, model calls, tokens and estimated cost (own and with subagents), plus three tabs: a live activity log (prompts, tool calls with arguments, results and durations), the files the agent created or edited, and its last answer.
 - **Topology.** A map above the list with one band per workspace. Lines show who started whom, and moving dots mark subagents that are working right now. It can be hidden with one click.
 - **Search and filters.** Search matches label, task, tool, model, folder, branch, account and last action. Tool chips (shown when more than one tool has sessions) filter by tool, a time window selector shows the last 1 h, 6 h, 24 h or 7 days, and "Show finished" lists finished agents in every workspace.
-- **Header counters.** Agents working, waiting and stalled, tokens used today, and tokens per minute over the last 5 minutes.
+- **Header counters.** Agents working, waiting and stalled, tokens used today, their estimated cost, and tokens per minute over the last 5 minutes.
 - **Pause** stops all updates until you resume.
 
 **Studio**
@@ -79,7 +79,7 @@ An optional 3D view of the same data: one floor of an office building where ever
 
 **Usage per vendor and model**
 
-One card per model vendor (Claude, GPT, Gemini, and any other vendor that appears, such as Grok, Mistral, DeepSeek, Qwen or Llama). Each card shows tokens used today and in the last 7 days, a sparkline of the last 6 hours in 10-minute steps, and a row per model with its tokens in the last 5 hours and today and the tools that used it.
+One card per model vendor (Claude, GPT, Gemini, and any other vendor that appears, such as Grok, Mistral, DeepSeek, Qwen or Llama). Each card shows tokens used today and in the last 7 days, their estimated cost, a sparkline of the last 6 hours in 10-minute steps, and a row per model with its tokens in the last 5 hours and today and the tools that used it.
 
 **Limits with exact reset times**
 
@@ -95,7 +95,7 @@ A Reports view summarises the last 7 local calendar days:
 
 - **Weekly usage charts.** Daily token totals over the last 7 days broken down by workspace, by model vendor, and for the top 12 root agents (with subagent trees rolled up).
 - **Quota history.** Tracks the percentage left on each quota window over time (recorded at most once every 10 minutes, kept for 8 days). Saved to `~/.config/agent-office/quota-history.json` so it survives restarts (override with `history_file`, or set `"history": false` to keep it in memory only; never written in `--demo` mode).
-- **Daily summary.** Pick any of the last 7 days to inspect tokens, agent states and workspaces for that day, or copy a ready-to-paste English Markdown summary.
+- **Daily summary.** Pick any of the last 7 days to inspect tokens, estimated cost, agent states and workspaces for that day, or copy a ready-to-paste English Markdown summary.
 
 **Open folder or terminal**
 
@@ -302,6 +302,7 @@ A config file that exists but is not valid JSON stops the program with an error 
 | `history` | `true` | `false` disables writing quota history to disk (keeps it in memory only). |
 | `history_file` | `~/.config/agent-office/quota-history.json` | Custom path for persisted 8-day quota history JSON. |
 | `quota_warn_pct` | `10` | Percentage threshold below which a quota window is flagged as `low`. |
+| `prices` | built-in table | Model prices in USD per 1M tokens, used for the cost estimate. Adds models or replaces built-in prices; `null` removes one. See **Cost per agent** under [How it works](#how-it-works). |
 | `update_check` | `true` | `false` stops the check for new versions. Same as `AO_NO_UPDATE_CHECK=1`. Always off in `--demo` mode. |
 | `providers.<id>.enabled` | `true` | `false` turns that tool's reader off completely. Ids: `claude-code`, `claude-remote`, `codex`, `gemini-cli`, `antigravity`. |
 | `providers.claude-code.root` | `~/.claude/projects` | Folder with Claude Code's project logs. |
@@ -379,6 +380,19 @@ A subagent that finishes its turn counts as having given its final answer. A par
 
 Claude Code sessions that have a title (set by you or generated by Claude Code) use it as their task.
 
+**Cost per agent.** Every agent's tokens are turned into an estimated cost at the model's API list price, in US dollars: uncached input, 5-minute and 1-hour cache writes (Claude Code reports these separately), cache reads and output each at their own rate. Each request is priced on its own, so long-prompt prices (for example Claude Haiku 5.5 over 100k tokens, GPT-5.5 over 272k, Gemini Pro over 200k) and prices that change on a set date apply where the vendor has them. A row's cost includes its subagents, like its tokens. If you use a subscription (Claude Pro/Max, ChatGPT, Google AI), you are not billed this amount; it shows what the same work would cost on the API, which helps you compare agents and spot an expensive one. The built-in prices live in [`src/pricing.js`](src/pricing.js) with the date they were checked. A model with no known price is shown as `–`, and a total that leaves some tokens out ends with `+`; the tooltip names the model. Add or correct prices in the config file:
+
+```json
+{
+  "prices": {
+    "gpt-5.5-codex": { "in": 5, "cache": 0.5, "out": 30 },
+    "my-local-model": { "in": 0, "out": 0 }
+  }
+}
+```
+
+Fields are USD per 1M tokens: `in`, `out`, and optionally `cache` (cache read, default a tenth of `in`), `cw5` and `cw1h` (cache writes, default 1.25x and 2x `in`). Model names are matched after dropping dates and dots (`gpt-5.5-2026-04-23` matches `gpt-5.5`) and mode suffixes such as `-thinking` or `-high`; a different variant such as `-mini` is never guessed from another model's price.
+
 ## Privacy and cost
 
 - **Read-only toward your tools.** Agent Office never modifies your projects or the tools' logs and settings. The only file it writes is `~/.config/agent-office/quota-history.json` (at most once every 10 minutes, skipped when `"history": false` or in `--demo` mode).
@@ -437,6 +451,9 @@ Yes. All supported tools show up side by side, grouped by the project they work 
 **Does it use tokens or send my data anywhere?**
 No. It only reads local log files and serves the page on your own machine. See [Privacy and cost](#privacy-and-cost).
 
+**How much does each agent cost?**
+Each row shows an estimated cost at the model's API list price, including its subagents, and the header shows today's total. On a subscription you are not billed this; it is what the same work would cost on the API. Prices can be added or corrected with `prices` in the config file.
+
 **Can I try it without showing my own projects?**
 Start it with `--demo`. It runs on generated fictional data and touches no real files.
 
@@ -452,6 +469,7 @@ src/history.js             rolling 8-day quota history with throttled JSON persi
 src/open.js                platform launcher for opening an agent's folder or terminal
 src/state.js               state rules shared by all tools
 src/workspace.js           folder -> git repository / worktree / branch, and folder guessing
+src/pricing.js             model prices and the per-request cost estimate
 src/util.js                incremental JSONL reader, token samples, vendor detection, file helpers
 src/providers/
   claude-code.js           Claude Code reader and the optional usage check
