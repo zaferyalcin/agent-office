@@ -314,15 +314,22 @@ class ClaudeCode {
         return w && w.resets_at && w.resets_at > now ? w.resets_at : null;
       };
       const windows = [];
-      if (typeof d.fh === 'number') windows.push({ window: '5h', left_pct: Math.max(0, Math.round(100 - d.fh)), resets_at: resetOf('5h') });
-      if (typeof d.sd === 'number') windows.push({ window: 'week', left_pct: Math.max(0, Math.round(100 - d.sd)), resets_at: resetOf('week') });
+      // a window that has certainly rolled over since the reading says nothing about usage now
+      const win = (name, used, span) => (now - d.t >= span
+        ? { window: name, left_pct: null, resets_at: null, note: 'reset' }
+        : { window: name, left_pct: Math.max(0, Math.round(100 - used)), resets_at: resetOf(name) });
+      if (typeof d.fh === 'number') windows.push(win('5h', d.fh, 5 * HOUR));
+      if (typeof d.sd === 'number') windows.push(win('week', d.sd, 7 * DAY));
       if (!windows.length) continue;
       if (sameAsApi) apiShown = true;
+      const stale = now - d.t > DESKTOP_STALE_MS;
+      // when this card stands in for a usage check that is failing, say why it is not updating
+      const why = sameAsApi && stale && api.error ? api : null;
       out.push({
         id: 'claude-code:' + org, tool: this.label, label: 'Claude subscription', vendors: ['anthropic'],
         account: this.orgNames.get(org) || '', account_id: org.slice(0, 8), source: 'desktop',
-        windows, checked: d.t, stale: now - d.t > DESKTOP_STALE_MS,
-        error: null, error_code: null, next_try: null, optin: false,
+        windows, checked: d.t, stale,
+        error: why ? why.error : null, error_code: why ? why.error_code : null, next_try: why ? why.next_try : null, optin: false,
       });
     }
     if (api && !apiShown) {
