@@ -77,3 +77,39 @@ test('a newly granted cloud session shows up before it runs a command, in a fold
   assert.strictEqual(fresh.end, '');
   fs.rmSync(root, { recursive: true, force: true });
 });
+
+test('file transfers keep a cloud session active even when it runs no command', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-remote-'));
+  const logs = path.join(root, 'logs'), data = path.join(root, 'data'), dir = path.join(root, 'videos');
+  fs.mkdirSync(logs); fs.mkdirSync(data); fs.mkdirSync(dir);
+  const now = Date.now(), M = 60 * 1000, log = path.join(logs, 'main.log');
+  const file = (ms) => localStamp(new Date(ms)) + ' [info] [remote-file] committed 2 files, 0 rejected\n';
+  fs.writeFileSync(log,
+    file(now - 5 * 60 * M) + // too old to guess whose it was
+    localStamp(new Date(now - 50 * M)) + ' [info] [remote-bash] vmUser=rcw-016older mounts=videos:rw cmdLen=4\n' +
+    file(now - 49 * M) + // next to a command: the same session
+    file(now - 20 * 1000));
+  const cfgFile = path.join(data, 'claude_desktop_config.json');
+  const write = (grants) => fs.writeFileSync(cfgFile, JSON.stringify({ preferences: { remoteSessionFolderGrants: grants } }));
+  write({ session_016Older: [dir], session_016Newer: [dir] });
+  // the grant is older than the last hour, so it carries no usable time
+  fs.utimesSync(cfgFile, new Date(now - 180 * M), new Date(now - 180 * M));
+  const p = new ClaudeRemote({ logs: [logs], data: [data] });
+  let list = p.scan(now, 8 * 24 * 60 * M);
+  const get = (id) => list.find((s) => s.id === 'cr:' + id);
+  assert.strictEqual(get('016older').steps, 2);
+  assert.strictEqual(get('016older').end, 'turn');
+  assert.strictEqual(get('016newer').steps, 1);
+  assert.strictEqual(get('016newer').end, '');
+  assert.strictEqual(get('016newer').cwd, dir);
+  assert.match(get('016newer').last_action, /^Files/);
+  assert.strictEqual(p.trace('cr:016newer').rows[0].tool, 'Files');
+
+  // a session granted just now gets the transfer logged right after, without waiting for the grant cache
+  write({ session_016Older: [dir], session_016Newer: [dir], session_016Third: [dir] });
+  fs.appendFileSync(log, file(now + 1000));
+  list = p.scan(now + 2000, 8 * 24 * 60 * M);
+  assert.strictEqual(get('016third').steps, 1);
+  assert.strictEqual(get('016newer').steps, 1);
+  fs.rmSync(root, { recursive: true, force: true });
+});

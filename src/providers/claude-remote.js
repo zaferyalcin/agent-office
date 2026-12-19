@@ -3,10 +3,11 @@
 // that run in the cloud but run their commands on this machine through the Claude desktop app.
 // They write no transcript here, so the only local trace is the desktop app's logs:
 //   main.log     "<local time> [info] [remote-bash] vmUser=rcw-<session id, lower case> mounts=<folder>:rw ..."
+//   main.log     "<local time> [info] [remote-file] committed 2 files, ..." (file tools; the line names no session)
 //   coworkd.log  "<UTC time> [process:...] spawn: name=rcw-<session id> ..." (copied out of the Cowork VM)
 // and the folders each session was granted, in the app's claude_desktop_config.json
 // (preferences.remoteSessionFolderGrants) and local-agent-mode-sessions/**/remote-session-spaces.json.
-// Read only. Each log is read incrementally; only a timestamp per command is kept.
+// Read only. Each log is read incrementally; only a timestamp per command or file transfer is kept.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -19,6 +20,7 @@ const QUIET_DONE = 10 * MIN;
 const HOUR_MS = 60 * MIN;          // no command for this long: the session is treated as finished its turn
 
 const MAIN_RE = /^(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)(?:\.\d+)? \[[a-z]+\] \[remote-bash\] vmUser=rcw-([a-z0-9]+)(?: mounts=(\S*))?/;
+const FILE_RE = /^(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)(?:\.\d+)? \[[a-z]+\] \[remote-file\] (?:staged|committed) /;
 const VM_RE = /^(\d{4})\/(\d\d)\/(\d\d) (\d\d):(\d\d):(\d\d) \[process:[^\]]*\] spawn: name=rcw-([a-z0-9]+)/;
 
 // Reads lines appended to a text log since the last call. Starts over when the file shrinks (rotation).
@@ -62,6 +64,9 @@ class ClaudeRemote {
     this.grants = new Map(); this.grantsAt = 0;
     this.grantSeen = new Map(); // session (lower case) -> when its folder grant first appeared (0: before we started)
     this.grantsLoaded = false;
+    this.newest = null;         // the session granted a folder last
+    this.startNewest = null;    // the same at start-up, when its grant time is only a guess
+    this.files = [];            // file transfers read from the log, not yet given to a session
     this.acct = null; this.acctAt = 0;
   }
   logFiles() {
@@ -115,6 +120,8 @@ class ClaudeRemote {
         }
       }
     }
+    this.newest = newest;
+    if (!this.grantsLoaded) this.startNewest = newest;
     // A session gets its folder grant when it starts, often before it runs any command. Grants carry no
     // time, so a grant that appears while Agent Office runs is stamped with the time it was first seen; at
     // start-up only the newest grant is taken as recent, stamped with the config file's time.
@@ -137,18 +144,34 @@ class ClaudeRemote {
     for (let i = folders.length - 1; i >= 0; i--) if (exists(folders[i])) return folders[i];
     return folders[folders.length - 1] || '';
   }
-  note(id, ms, mount) {
+  note(id, ms, mount, isFile) {
     let e = this.events.get(id);
-    if (!e) { e = { ms: new Set(), mounts: new Set() }; this.events.set(id, e); }
-    e.ms.add(ms);
+    if (!e) { e = { ms: new Set(), files: new Set(), mounts: new Set() }; this.events.set(id, e); }
+    (isFile ? e.files : e.ms).add(ms);
     if (mount) for (const m of mount.split(',')) {
       const name = m.split(':')[0];
       if (name) { e.mounts.add(name); if (!e.lastAt || ms >= e.lastAt) { e.lastAt = ms; e.lastMount = name; } }
     }
   }
+  // File transfers name no session, so this is a best guess: the session that ran a command closest to
+  // it (within 10 minutes), else the one granted a folder last, else the last one that ran a command.
+  fileOwner(ms) {
+    let near = null, gap = Infinity, prev = null, prevAt = 0;
+    for (const [k, e] of this.events) for (const c of e.ms) {
+      const d = Math.abs(ms - c);
+      if (d < gap) { gap = d; near = k; }
+      if (c <= ms && c > prevAt) { prevAt = c; prev = k; }
+    }
+    if (near && gap <= QUIET_DONE) return near;
+    const n = this.newest;
+    if (n && (n === this.startNewest || ms >= (this.grantSeen.get(n) || 0) - MIN)) return n;
+    return prev;
+  }
   line(l) {
+    let m = l.includes('[remote-file]') && FILE_RE.exec(l);
+    if (m) { this.files.push(new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime()); return; } // local time
     if (!l.includes('rcw-')) return;
-    let m = MAIN_RE.exec(l);
+    m = MAIN_RE.exec(l);
     if (m) {
       const ms = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime(); // local time
       return this.note(m[7], ms, m[8] || '');
@@ -164,12 +187,19 @@ class ClaudeRemote {
       t.update((l) => this.line(l));
     }
     for (const f of [...this.tails.keys()]) if (!files.includes(f)) this.tails.delete(f);
+    // only recent transfers are used: who made an older one is too uncertain
+    const moved = this.files.filter((ms) => now - ms < HOUR_MS);
+    this.files = [];
+    if (moved.length) this.grantsAt = 0; // a session granted a moment ago must be known first
     const from = now - windowMs, grants = this.loadGrants(now), acct = this.account(), out = [];
+    for (const ms of moved) { const k = this.fileOwner(ms); if (k) this.note(k, ms, '', true); }
     for (const [k, e] of [...this.events]) {
       for (const ms of e.ms) if (ms < from) e.ms.delete(ms);
-      if (!e.ms.size) { this.events.delete(k); continue; }
-      let first = Infinity, last = 0;
-      for (const ms of e.ms) { if (ms < first) first = ms; if (ms > last) last = ms; }
+      for (const ms of e.files) if (ms < from) e.files.delete(ms);
+      if (!e.ms.size && !e.files.size) { this.events.delete(k); continue; }
+      let first = Infinity, last = 0, lastCmd = 0;
+      for (const ms of e.ms) if (ms > lastCmd) lastCmd = ms;
+      for (const ms of [...e.ms, ...e.files]) { if (ms < first) first = ms; if (ms > last) last = ms; }
       const g = grants.get(k);
       const cwd = this.folderFor(g, e);
       const where = cwd ? path.basename(cwd) : e.lastMount || [...e.mounts][0] || '';
@@ -179,11 +209,11 @@ class ClaudeRemote {
         task: short(where ? 'Cloud session working in ' + where : 'Cloud session ' + (g ? g.id : k), 160),
         cwd, branch: '', client: 'cloud',
         user: acct ? acct.name : '', account: acct ? acct.email : '',
-        started: first, last, steps: e.ms.size,
+        started: first, last, steps: e.ms.size + e.files.size,
         model: null, models: {}, tokens: { in: 0, cache: 0, out: 0 },
-        // the log only shows commands, not turns: a quiet session is taken to have finished its turn
+        // the log only shows commands and file transfers, not turns: a quiet session is taken to have finished its turn
         end: now - last > QUIET_DONE ? 'turn' : '',
-        interactive: true, last_action: 'Bash (on this computer)', partial: false,
+        interactive: true, last_action: last > lastCmd ? 'Files read or written (on this computer)' : 'Bash (on this computer)', partial: false,
         n_files: 0, samples: new Samples(),
       });
     }
@@ -212,8 +242,11 @@ class ClaudeRemote {
     if (!id.startsWith('cr:')) return null;
     const e = this.events.get(id.slice(3));
     if (!e) return null;
-    const rows = [...e.ms].sort((a, b) => a - b).slice(-30).map((ts) => ({ ts, kind: 'tool', tool: 'Bash', arg: 'command run on this computer' }));
-    return { rows, total: e.ms.size, task_full: '', result: null, files: [], commands: [], messages: [] };
+    const rows = [
+      ...[...e.ms].map((ts) => ({ ts, kind: 'tool', tool: 'Bash', arg: 'command run on this computer' })),
+      ...[...e.files].map((ts) => ({ ts, kind: 'tool', tool: 'Files', arg: 'files read or written on this computer' })),
+    ].sort((a, b) => a.ts - b.ts).slice(-30);
+    return { rows, total: e.ms.size + e.files.size, task_full: '', result: null, files: [], commands: [], messages: [] };
   }
 }
 
